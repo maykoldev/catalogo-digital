@@ -6,7 +6,7 @@
 const adminState = {
   token: localStorage.getItem('admin_token') || '',
   adminUser: null,
-  activeClientId: localStorage.getItem('admin_active_client_id') || 'all',
+  activeClientId: 'all',
   clients: [],
   products: [],
   categories: [],
@@ -123,23 +123,49 @@ function logout() {
   window.location.href = '/login';
 }
 
-// Navegación por pestañas (Productos vs Clientes)
+// Navegación por pestañas (Clientes principal, Productos solo al gestionar un cliente)
 function setupNavigationTabs() {
-  tabProductsBtn.addEventListener('click', () => switchTab('products'));
+  tabProductsBtn.addEventListener('click', () => {
+    if (adminState.activeClientId && adminState.activeClientId !== 'all') {
+      switchTab('products');
+    } else {
+      switchTab('clients');
+    }
+  });
   tabClientsBtn.addEventListener('click', () => switchTab('clients'));
+
+  const backToClientsBtn = document.getElementById('btn-back-to-clients');
+  if (backToClientsBtn) {
+    backToClientsBtn.addEventListener('click', () => switchTab('clients'));
+  }
 }
 
 function switchTab(tab) {
-  if (tab === 'products') {
+  if (tab === 'products' && adminState.activeClientId && adminState.activeClientId !== 'all') {
+    const activeClient = adminState.clients.find(c => String(c.id) === String(adminState.activeClientId));
+    const tabProdLabel = document.getElementById('tab-products-label');
+    if (tabProdLabel) {
+      tabProdLabel.textContent = activeClient
+        ? `Productos: ${activeClient.nombre}`
+        : 'Productos & Inventario';
+    }
+    tabProductsBtn.style.display = 'flex';
     tabProductsBtn.classList.add('active');
     tabClientsBtn.classList.remove('active');
     viewProducts.style.display = 'block';
     viewClients.style.display = 'none';
   } else {
+    adminState.activeClientId = 'all';
+    adminState.selectedProductIds.clear();
+    if (adminActiveClientSelect) {
+      adminActiveClientSelect.value = 'all';
+    }
     tabProductsBtn.classList.remove('active');
+    tabProductsBtn.style.display = 'none';
     tabClientsBtn.classList.add('active');
     viewProducts.style.display = 'none';
     viewClients.style.display = 'block';
+    updateActiveCatalogLink();
     renderClientsGrid();
   }
 }
@@ -150,14 +176,12 @@ function setupEventListeners() {
 
   // Cambio de Catálogo Activo en barra superior
   adminActiveClientSelect.addEventListener('change', (e) => {
-    adminState.activeClientId = e.target.value;
-    adminState.selectedProductIds.clear();
-    localStorage.setItem('admin_active_client_id', adminState.activeClientId);
-    updateActiveCatalogLink();
-    loadStats();
-    loadCategories();
-    loadProducts();
-    updateHeadings();
+    const selectedVal = e.target.value;
+    if (!selectedVal || selectedVal === 'all') {
+      switchTab('clients');
+      return;
+    }
+    manageClientCatalog(selectedVal);
   });
 
   // Copiar Enlace Único del Catálogo Activo
@@ -829,12 +853,10 @@ function getClientMaintenanceStatus(client) {
   };
 }
 
-// Carga Inicial de Datos
+// Carga Inicial de Datos (muestra Clientes como página principal sin listar productos globales)
 async function loadDashboardData() {
   await Promise.all([loadClients(), loadLocalImages()]);
-  await Promise.all([loadStats(), loadCategories(), loadProducts()]);
-  updateActiveCatalogLink();
-  updateHeadings();
+  switchTab('clients');
 }
 
 // Cargar Clientes y popular dropdowns
@@ -849,7 +871,7 @@ async function loadClients() {
       badgeTotalClients.textContent = result.data.length;
 
       // Actualizar select de clientes en la barra superior
-      let optionsHtml = '<option value="all">🌐 Todos los Clientes (Vista Global)</option>';
+      let optionsHtml = '<option value="all">🏢 Ver Lista de Clientes</option>';
       result.data.forEach(c => {
         optionsHtml += `<option value="${c.id}" ${String(c.id) === String(adminState.activeClientId) ? 'selected' : ''}>
           ${escapeHtml(c.nombre)} (${c.total_productos} prods)
@@ -2165,11 +2187,15 @@ async function executeDelete() {
       }
       closeDeleteModal();
       await loadClients();
-      updateActiveCatalogLink();
-      updateHeadings();
-      loadProducts();
-      loadStats();
-      loadCategories();
+      if (adminState.activeClientId && adminState.activeClientId !== 'all') {
+        updateActiveCatalogLink();
+        updateHeadings();
+        loadProducts();
+        loadStats();
+        loadCategories();
+      } else {
+        switchTab('clients');
+      }
     } else {
       showToast(result.error || 'No se pudo eliminar.', 'error');
     }

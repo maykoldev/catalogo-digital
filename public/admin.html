@@ -193,7 +193,7 @@
         <div style="display: flex; align-items: center; gap: 0.5rem;">
           <span style="font-size: 0.8125rem; color: #94a3b8;">Catálogo Activo:</span>
           <select id="admin-active-client-select" class="form-select" style="background: #1e293b; color: #fff; border-color: #334155; font-weight: 600; font-size: 0.875rem; padding: 0.35rem 2rem 0.35rem 0.75rem;">
-            <option value="all">🌐 Todos los Clientes (Global)</option>
+            <option value="all">🏢 Ver Lista de Clientes</option>
           </select>
         </div>
 
@@ -224,24 +224,29 @@
     
     <!-- Pestañas de navegación de gestión -->
     <div class="admin-nav-tabs">
-      <div class="admin-nav-tab active" id="tab-products-btn">
-        <span>📦</span>
-        <span>Productos & Inventario</span>
-      </div>
-      <div class="admin-nav-tab" id="tab-clients-btn">
+      <div class="admin-nav-tab active" id="tab-clients-btn">
         <span>🏢</span>
         <span>Clientes & Enlaces Únicos</span>
         <span id="badge-total-clients" class="badge badge-category" style="margin-left: 0.25rem;">0</span>
       </div>
+      <div class="admin-nav-tab" id="tab-products-btn" style="display: none;">
+        <span>📦</span>
+        <span id="tab-products-label">Productos & Inventario</span>
+      </div>
     </div>
 
     <!-- ========================================================
-         VISTA 1: GESTIÓN DE PRODUCTOS E INVENTARIO
+         VISTA 1: GESTIÓN DE PRODUCTOS E INVENTARIO (SOLO POR CLIENTE)
          ======================================================== -->
-    <section id="view-products">
+    <section id="view-products" style="display: none;">
       <!-- Encabezado de Productos -->
       <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.5rem;">
         <div>
+          <div style="margin-bottom: 0.5rem;">
+            <button type="button" id="btn-back-to-clients" class="btn btn-secondary btn-sm">
+              ← Volver a Clientes
+            </button>
+          </div>
           <h1 style="font-size: 1.75rem; font-weight: 800; letter-spacing: -0.02em;" id="catalog-heading-title">
             Productos del Catálogo
           </h1>
@@ -387,9 +392,9 @@
     </section>
 
     <!-- ========================================================
-         VISTA 2: GESTIÓN DE CLIENTES Y GENERACIÓN DE ENLACES ÚNICOS
+         VISTA PRINCIPAL: GESTIÓN DE CLIENTES Y ENLACES ÚNICOS
          ======================================================== -->
-    <section id="view-clients" style="display: none;">
+    <section id="view-clients">
       <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.5rem;">
         <div>
           <h1 style="font-size: 1.75rem; font-weight: 800; letter-spacing: -0.02em;">
@@ -1014,6 +1019,6 @@
 
   <!-- Scripts -->
   <script src="/js/env-config.js"></script>
-  <script src="/js/admin.js?v=code3"></script>
+  <script src="/js/admin.js?v=code4"></script>
 </body>
 </html>
