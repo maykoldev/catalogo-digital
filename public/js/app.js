@@ -179,21 +179,38 @@ function resolveProductSectionTitle(p) {
   if (code === '8805' || nameUpper.includes('5/8')) return 'Perforadores de 5/8';
   if (nameUpper.includes('3/8')) return 'Perforadores de 3/8';
   if (code === '8815' || nameUpper.includes('1.5') || nameUpper.includes('1 1/2')) return 'Perforadores de 1.5 pulgadas';
-  if (code === '8820' || /2\s*("|PULG)/.test(nameUpper)) return 'Perforadores de 2 pulgadas';
-  if (code === '8810' || /1\s*("|PULG)/.test(nameUpper)) return 'Perforadores de 1 pulgada';
+  if (nameUpper.includes('2.5') || nameUpper.includes('2 1/2')) return 'Perforadores de 2.5 pulgadas';
+  if (/(?:^|\s)3\s*("|PULG)/.test(nameUpper)) return 'Perforadores de 3 pulgadas';
+  if (code === '8820' || /(?:^|\s)2\s*("|PULG)/.test(nameUpper)) return 'Perforadores de 2 pulgadas';
+  if (code === '8810' || /(?:^|\s)1\s*("|PULG)/.test(nameUpper)) return 'Perforadores de 1 pulgada';
   return rawCat;
 }
 
 // Orden lógico de las secciones para que aparezcan ordenadas por medida una debajo de otra
 function getSectionSortPriority(sectionName) {
-  const clean = String(sectionName || '').toLowerCase();
-  if (clean.includes('perforadores') && clean.includes('3/8')) return 10;
-  if (clean.includes('perforadores') && clean.includes('5/8')) return 20;
-  if (clean.includes('perforadores') && (clean.includes('1 pulgada') || clean.endsWith(' 1"') || clean.endsWith(' 1'))) return 30;
-  if (clean.includes('perforadores') && (clean.includes('1.5') || clean.includes('1 1/2'))) return 40;
-  if (clean.includes('perforadores') && clean.includes('2')) return 50;
-  if (clean.includes('box')) return 60;
-  if (clean.includes('maleta')) return 70;
+  const clean = String(sectionName || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (clean.includes('box')) return 80;
+  if (clean.includes('maleta')) return 85;
+
+  if (clean.includes('perforador')) {
+    if (clean.includes('3/8')) return 10;
+    if (clean.includes('5/8')) return 20;
+    if (/(?:^|\s)1\.5(?:\s|"|pulg|$)|1 1\/2/.test(clean)) return 40;
+    if (/(?:^|\s)2\.5(?:\s|"|pulg|$)|2 1\/2/.test(clean)) return 55;
+    if (/(?:^|\s)3\.5(?:\s|"|pulg|$)|3 1\/2/.test(clean)) return 65;
+    if (/(?:^|\s)1(?:\s+pulg|\s*"|$)/.test(clean)) return 30;
+    if (/(?:^|\s)2(?:\s+pulg|\s*"|$)/.test(clean)) return 50;
+    if (/(?:^|\s)3(?:\s+pulg|\s*"|$)/.test(clean)) return 60;
+    if (/(?:^|\s)4(?:\s+pulg|\s*"|$)/.test(clean)) return 70;
+    return 90;
+  }
+
   return 100;
 }
 
