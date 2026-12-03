@@ -214,16 +214,36 @@ function getSectionSortPriority(sectionName) {
   return 100;
 }
 
-// Construir conteo de categorías dinámicamente a partir de los productos del cliente
+// Escapa texto seguro para insertar en HTML o atributos
+function escapeHtmlSafe(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+// Construir conteo y foto portada de categorías dinámicamente a partir de los productos del cliente
 function buildCategoriesFromProducts(products) {
-  const counts = new Map();
+  const catMap = new Map();
+  const isPlaceholder = (u) =>
+    !u || u === '/placeholder.png' || u.includes('placehold.co/400x400/e2e8f0/475569?text=Producto');
+
   products.forEach(p => {
     const cat = resolveProductSectionTitle(p);
     p.categoria = cat;
-    counts.set(cat, (counts.get(cat) || 0) + 1);
+    const entry = catMap.get(cat) || { categoria: cat, count: 0, coverImage: '' };
+    entry.count += 1;
+    if (!entry.coverImage && p.imagen_url && !isPlaceholder(p.imagen_url)) {
+      entry.coverImage = p.imagen_url;
+    } else if (!entry.coverImage && p.imagen_url) {
+      entry.coverImage = p.imagen_url;
+    }
+    catMap.set(cat, entry);
   });
-  return Array.from(counts.entries())
-    .map(([categoria, count]) => ({ categoria, count }))
+
+  return Array.from(catMap.values())
     .sort((a, b) => {
       const prioA = getSectionSortPriority(a.categoria);
       const prioB = getSectionSortPriority(b.categoria);
@@ -304,8 +324,46 @@ function normalizeSearchText(str) {
     .trim();
 }
 
+// Seleccionar una categoría (o volver a 'all' para ver las tarjetas de categorías)
+function selectCategory(categoryName, scrollToControls = false) {
+  state.selectedCategory = categoryName || 'all';
+  if (state.selectedCategory === 'all' && state.searchQuery) {
+    state.searchQuery = '';
+    if (searchInput) searchInput.value = '';
+  }
+  if (categoryTabs) {
+    categoryTabs.querySelectorAll('.category-tab').forEach(tab => {
+      tab.classList.toggle('active', tab.dataset.category === state.selectedCategory);
+    });
+  }
+  applyFiltersAndRender();
+  if (scrollToControls && catalogControlsBar) {
+    catalogControlsBar.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
+
 // Aplicar filtros, búsqueda y ordenamiento sobre los productos cargados del comercio
 function applyFiltersAndRender() {
+  const showCategoryCards =
+    state.selectedCategory === 'all' &&
+    !state.searchQuery &&
+    state.categories.length > 1;
+
+  if (sortSelect) {
+    sortSelect.style.display = showCategoryCards ? 'none' : '';
+  }
+
+  if (showCategoryCards) {
+    const baseProducts = state.onlyInStock
+      ? state.allProducts.filter(p => p.inventario > 0)
+      : state.allProducts;
+    const visibleCategories = buildCategoriesFromProducts(baseProducts);
+    state.products = baseProducts;
+    renderCategoryCards(visibleCategories);
+    resultsCount.textContent = `${visibleCategories.length} categoría${visibleCategories.length === 1 ? '' : 's'} • ${baseProducts.length} producto${baseProducts.length === 1 ? '' : 's'} disponible${baseProducts.length === 1 ? '' : 's'}`;
+    return;
+  }
+
   let filtered = [...state.allProducts];
 
   if (state.selectedCategory !== 'all') {
@@ -462,16 +520,22 @@ function setupEventListeners() {
 
 // Renderizar pestañas de categorías
 function renderCategoryTabs() {
+  const homeLabel =
+    state.categories.length > 1
+      ? `📂 Categorías (${state.categories.length})`
+      : `Todos los Productos (${state.allProducts.length})`;
+
   let html = `
     <button class="category-tab ${state.selectedCategory === 'all' ? 'active' : ''}" data-category="all">
-      Todos los Productos (${state.allProducts.length})
+      ${homeLabel}
     </button>
   `;
 
   state.categories.forEach(cat => {
+    const safeCat = escapeHtmlSafe(cat.categoria);
     html += `
-      <button class="category-tab ${state.selectedCategory === cat.categoria ? 'active' : ''}" data-category="${cat.categoria}">
-        ${cat.categoria} (${cat.count})
+      <button class="category-tab ${state.selectedCategory === cat.categoria ? 'active' : ''}" data-category="${safeCat}">
+        ${safeCat} (${cat.count})
       </button>
     `;
   });
@@ -480,10 +544,61 @@ function renderCategoryTabs() {
 
   categoryTabs.querySelectorAll('.category-tab').forEach(tab => {
     tab.addEventListener('click', () => {
-      categoryTabs.querySelectorAll('.category-tab').forEach(t => t.classList.remove('active'));
-      tab.classList.add('active');
-      state.selectedCategory = tab.dataset.category;
-      applyFiltersAndRender();
+      selectCategory(tab.dataset.category, false);
+    });
+  });
+}
+
+// Renderizar tarjetas visuales de categorías (vista inicial al abrir el catálogo)
+function renderCategoryCards(categories) {
+  if (!categories || categories.length === 0) {
+    productsGrid.innerHTML = `
+      <div style="grid-column: 1/-1; text-align: center; padding: 4rem 1rem; background: #fff; border-radius: var(--radius-lg); border: 1px dashed var(--border-light);">
+        <span style="font-size: 2.5rem; display: block; margin-bottom: 0.5rem;">📂</span>
+        <h3 style="font-size: 1.125rem; font-weight: 700; margin-bottom: 0.25rem;">No hay categorías disponibles</h3>
+        <p style="color: var(--text-muted); font-size: 0.875rem;">Intenta desactivar el filtro de stock o vuelve a intentar más tarde.</p>
+      </div>
+    `;
+    return;
+  }
+
+  productsGrid.innerHTML = categories
+    .map(cat => {
+      const safeTitle = escapeHtmlSafe(cat.categoria);
+      const imgUrl = escapeHtmlSafe(
+        cat.coverImage || 'https://placehold.co/400x400/e2e8f0/475569?text=Categoria'
+      );
+      return `
+        <article class="category-card" data-category-card="${safeTitle}" role="button" tabindex="0" aria-label="Ver ${safeTitle}">
+          <div class="category-card-image-wrap">
+            <img
+              src="${imgUrl}"
+              alt="${safeTitle}"
+              class="category-card-image"
+              loading="lazy"
+              onerror="this.onerror=null; this.src='https://placehold.co/400x400/e2e8f0/475569?text=Sin+Imagen';"
+            />
+            <span class="category-card-count-badge">
+              ${cat.count} ${cat.count === 1 ? 'producto' : 'productos'}
+            </span>
+          </div>
+          <div class="category-card-body">
+            <h2 class="category-card-title">${safeTitle}</h2>
+            <span class="category-card-cta">Ver productos →</span>
+          </div>
+        </article>
+      `;
+    })
+    .join('');
+
+  productsGrid.querySelectorAll('.category-card').forEach(card => {
+    const openCat = () => selectCategory(card.dataset.categoryCard, true);
+    card.addEventListener('click', openCat);
+    card.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openCat();
+      }
     });
   });
 }
@@ -606,16 +721,24 @@ function renderProducts(products) {
 
   productsGrid.innerHTML = sortedSections
     .map(([sectionTitle, sectionItems], idx) => {
+      const showBackBtn = idx === 0 && state.categories.length > 1;
+      const backBtnHtml = showBackBtn
+        ? `<button type="button" class="btn btn-secondary btn-sm" onclick="selectCategory('all', true)" style="font-weight: 700;">
+            ← Volver a Categorías
+          </button>`
+        : '';
+
       const headerHtml = `
         <div class="catalog-section-divider" style="grid-column: 1 / -1; margin-top: ${idx === 0 ? '0.25rem' : '1.75rem'}; margin-bottom: 0.25rem; background: #ffffff; border: 1px solid var(--border-light); border-left: 5px solid var(--primary); border-radius: var(--radius-md); padding: 0.85rem 1.25rem; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem; box-shadow: var(--shadow-sm);">
           <div style="display: flex; align-items: center; gap: 0.65rem; flex-wrap: wrap;">
             <h2 style="font-size: 1.25rem; font-weight: 800; color: var(--text-main); margin: 0; letter-spacing: -0.01em;">
-              ${sectionTitle}
+              ${escapeHtmlSafe(sectionTitle)}
             </h2>
             <span class="badge badge-category" style="font-size: 0.78rem; font-weight: 700;">
               ${sectionItems.length} ${sectionItems.length === 1 ? 'producto' : 'productos'}
             </span>
           </div>
+          ${backBtnHtml}
         </div>
       `;
 
