@@ -11,7 +11,12 @@ const SupabaseCatalogStore = require('../services/supabaseCatalogStore');
 const CONFIG_BUCKET = 'catalogo-config';
 const ORDERS_FOLDER = 'pedidos';
 const LOCAL_ORDERS_DIR = path.join(config.DATA_DIR || path.join(config.ROOT_DIR, 'data'), 'pedidos');
+const COMPLETED_ORDER_TTL_HOURS = 48; // 2 días máximos tras marcarse como "Pedido Listo"
+const COMPLETED_ORDER_TTL_MS = COMPLETED_ORDER_TTL_HOURS * 60 * 60 * 1000;
+const CLEANUP_MIN_INTERVAL_MS = 30 * 60 * 1000;
 const ordersMemoryCache = new Map();
+let lastCleanupAt = 0;
+let isCleaningUp = false;
 
 /**
  * Escapa texto HTML para prevenir XSS en la vista visual del pedido
@@ -56,11 +61,144 @@ function generateOrderCode() {
 }
 
 /**
- * Guarda los datos del pedido en memoria, disco local y Supabase Storage para persistencia permanente
+ * Verifica si un pedido ya superó su fecha de expiración tras haber sido marcado como completado
+ */
+function isOrderExpired(orderData) {
+  if (!orderData || !orderData.expires_at) return false;
+  const expiresMs = Date.parse(orderData.expires_at);
+  return !isNaN(expiresMs) && Date.now() >= expiresMs;
+}
+
+/**
+ * Elimina definitivamente un pedido de memoria, disco local y Supabase Storage
+ */
+async function deleteVisualOrder(rawId) {
+  const cleanId = String(rawId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').toLowerCase();
+  if (!cleanId) return;
+
+  ordersMemoryCache.delete(cleanId);
+
+  try {
+    const localPath = path.join(LOCAL_ORDERS_DIR, `${cleanId}.json`);
+    if (fs.existsSync(localPath)) {
+      fs.unlinkSync(localPath);
+    }
+  } catch (_) {}
+
+  if (supabaseAdmin) {
+    try {
+      await SupabaseCatalogStore._ensureConfigBucket();
+      await supabaseAdmin.storage
+        .from(CONFIG_BUCKET)
+        .remove([`${ORDERS_FOLDER}/${cleanId}.json`]);
+    } catch (err) {
+      console.error('[orderRoutes] Error eliminando pedido expirado en Supabase Storage:', err.message);
+    }
+  }
+}
+
+/**
+ * Limpia en segundo plano todos los pedidos completados cuyo plazo de retención (48 horas) ya expiró
+ */
+async function cleanupExpiredVisualOrders(force = false) {
+  const now = Date.now();
+  if (isCleaningUp) return { deleted: 0 };
+  if (!force && now - lastCleanupAt < CLEANUP_MIN_INTERVAL_MS) return { deleted: 0 };
+
+  isCleaningUp = true;
+  lastCleanupAt = now;
+  let deleted = 0;
+
+  try {
+    // 1. Limpiar caché en memoria
+    for (const [id, order] of ordersMemoryCache.entries()) {
+      if (isOrderExpired(order)) {
+        await deleteVisualOrder(id);
+        deleted++;
+      }
+    }
+
+    // 2. Limpiar archivos locales en data/pedidos
+    if (fs.existsSync(LOCAL_ORDERS_DIR)) {
+      const localFiles = fs.readdirSync(LOCAL_ORDERS_DIR).filter(f => f.endsWith('.json'));
+      for (const file of localFiles) {
+        try {
+          const fullPath = path.join(LOCAL_ORDERS_DIR, file);
+          const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
+          if (isOrderExpired(parsed)) {
+            const id = file.replace(/\.json$/i, '');
+            await deleteVisualOrder(id);
+            deleted++;
+          }
+        } catch (_) {}
+      }
+    }
+
+    // 3. Limpiar archivos expirados en Supabase Storage
+    if (supabaseAdmin) {
+      try {
+        await SupabaseCatalogStore._ensureConfigBucket();
+        const { data: storageFiles, error } = await supabaseAdmin.storage
+          .from(CONFIG_BUCKET)
+          .list(ORDERS_FOLDER, { limit: 200 });
+
+        if (!error && Array.isArray(storageFiles)) {
+          const expiredPaths = [];
+          for (const item of storageFiles) {
+            if (!item || !item.name || !item.name.endsWith('.json')) continue;
+            const id = item.name.replace(/\.json$/i, '').toLowerCase();
+            // Evitar descargar pedidos recién creados hace menos de 24h si tenemos timestamp de creación
+            const updatedMs = item.updated_at ? Date.parse(item.updated_at) : 0;
+            if (updatedMs && now - updatedMs < 24 * 60 * 60 * 1000 && !ordersMemoryCache.has(id)) {
+              continue;
+            }
+            try {
+              const { data: blob } = await supabaseAdmin.storage
+                .from(CONFIG_BUCKET)
+                .download(`${ORDERS_FOLDER}/${item.name}`);
+              if (!blob) continue;
+              const parsed = JSON.parse(await blob.text());
+              if (isOrderExpired(parsed)) {
+                expiredPaths.push(`${ORDERS_FOLDER}/${item.name}`);
+                ordersMemoryCache.delete(id);
+                const localPath = path.join(LOCAL_ORDERS_DIR, `${id}.json`);
+                if (fs.existsSync(localPath)) {
+                  try { fs.unlinkSync(localPath); } catch (_) {}
+                }
+              }
+            } catch (_) {}
+          }
+
+          if (expiredPaths.length > 0) {
+            await supabaseAdmin.storage.from(CONFIG_BUCKET).remove(expiredPaths);
+            deleted += expiredPaths.length;
+          }
+        }
+      } catch (err) {
+        console.error('[orderRoutes] Error limpiando pedidos expirados en Supabase Storage:', err.message);
+      }
+    }
+  } finally {
+    isCleaningUp = false;
+  }
+
+  return { deleted };
+}
+
+// Programar limpieza automática periódica cada 6 horas sin bloquear el apagado del servidor
+const cleanupTimer = setInterval(() => {
+  cleanupExpiredVisualOrders(false).catch(() => {});
+}, 6 * 60 * 60 * 1000);
+if (typeof cleanupTimer.unref === 'function') {
+  cleanupTimer.unref();
+}
+
+/**
+ * Guarda los datos del pedido en memoria, disco local y Supabase Storage para persistencia
  */
 async function saveVisualOrder(orderData) {
   if (!orderData || !orderData.id) return;
-  const cleanId = String(orderData.id).replace(/[^a-zA-Z0-9_-]/g, '');
+  const cleanId = String(orderData.id).replace(/[^a-zA-Z0-9_-]/g, '').toLowerCase();
   ordersMemoryCache.set(cleanId, orderData);
 
   // 1. Respaldo en disco local
@@ -93,28 +231,32 @@ async function saveVisualOrder(orderData) {
 }
 
 /**
- * Recupera un pedido guardado por su código único desde memoria, disco o Supabase Storage
+ * Recupera un pedido guardado por su código único desde memoria, disco o Supabase Storage.
+ * Si el pedido ya superó su fecha de expiración tras completarse, lo elimina automáticamente y devuelve null.
  */
 async function getVisualOrderById(rawId) {
   const cleanId = String(rawId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').toLowerCase();
   if (!cleanId) return null;
 
+  let foundOrder = null;
+
   if (ordersMemoryCache.has(cleanId)) {
-    return ordersMemoryCache.get(cleanId);
+    foundOrder = ordersMemoryCache.get(cleanId);
   }
 
   // Intentar desde disco local
-  try {
-    const localPath = path.join(LOCAL_ORDERS_DIR, `${cleanId}.json`);
-    if (fs.existsSync(localPath)) {
-      const parsed = JSON.parse(fs.readFileSync(localPath, 'utf8'));
-      ordersMemoryCache.set(cleanId, parsed);
-      return parsed;
-    }
-  } catch (_) {}
+  if (!foundOrder) {
+    try {
+      const localPath = path.join(LOCAL_ORDERS_DIR, `${cleanId}.json`);
+      if (fs.existsSync(localPath)) {
+        foundOrder = JSON.parse(fs.readFileSync(localPath, 'utf8'));
+        ordersMemoryCache.set(cleanId, foundOrder);
+      }
+    } catch (_) {}
+  }
 
   // Intentar desde Supabase Storage
-  if (supabaseAdmin) {
+  if (!foundOrder && supabaseAdmin) {
     try {
       await SupabaseCatalogStore._ensureConfigBucket();
       const { data, error } = await supabaseAdmin.storage
@@ -122,14 +264,18 @@ async function getVisualOrderById(rawId) {
         .download(`${ORDERS_FOLDER}/${cleanId}.json`);
       if (!error && data) {
         const text = await data.text();
-        const parsed = JSON.parse(text);
-        ordersMemoryCache.set(cleanId, parsed);
-        return parsed;
+        foundOrder = JSON.parse(text);
+        ordersMemoryCache.set(cleanId, foundOrder);
       }
     } catch (_) {}
   }
 
-  return null;
+  if (foundOrder && isOrderExpired(foundOrder)) {
+    await deleteVisualOrder(cleanId);
+    return null;
+  }
+
+  return foundOrder;
 }
 
 /**
@@ -311,7 +457,10 @@ const handleProcessOrder = async (req, res) => {
 
     const orderRecord = {
       id: orderId,
+      estado: 'pendiente',
       created_at: new Date().toISOString(),
+      completado_at: null,
+      expires_at: null,
       order_url: orderUrl,
       cliente: {
         id: clientData.id,
@@ -334,6 +483,7 @@ const handleProcessOrder = async (req, res) => {
     };
 
     await saveVisualOrder(orderRecord);
+    cleanupExpiredVisualOrders(false).catch(() => {});
 
     // 5. Construir el mensaje corto y directo para WhatsApp (solo enlace visual con fotos, cantidades y total)
     let message = `🛒 *PEDIDO #${orderId.toUpperCase()}*\n`;
@@ -370,6 +520,60 @@ const handleProcessOrder = async (req, res) => {
     });
   }
 };
+
+/**
+ * POST /api/pedidos/:id/completar (y PATCH /api/pedidos/:id/completar)
+ * Marca un pedido visual como "Pedido Listo" y programa su eliminación automática tras 48 horas (2 días)
+ */
+const handleCompleteVisualOrder = async (req, res) => {
+  try {
+    const order = await getVisualOrderById(req.params.id);
+    if (!order) {
+      return res.status(404).json({
+        success: false,
+        error: 'El pedido no existe o ya fue eliminado automáticamente.'
+      });
+    }
+
+    if (order.estado === 'completado' && order.expires_at) {
+      return res.json({
+        success: true,
+        already_completed: true,
+        message: 'Este pedido ya estaba marcado como listo.',
+        data: order
+      });
+    }
+
+    const nowMs = Date.now();
+    const completedAt = new Date(nowMs).toISOString();
+    const expiresAt = new Date(nowMs + COMPLETED_ORDER_TTL_MS).toISOString();
+
+    const updatedOrder = {
+      ...order,
+      estado: 'completado',
+      completado_at: completedAt,
+      expires_at: expiresAt
+    };
+
+    await saveVisualOrder(updatedOrder);
+    cleanupExpiredVisualOrders(false).catch(() => {});
+
+    return res.json({
+      success: true,
+      message: `Pedido marcado como listo. El enlace se mantendrá disponible durante ${COMPLETED_ORDER_TTL_HOURS} horas (2 días) y luego se eliminará automáticamente.`,
+      data: updatedOrder
+    });
+  } catch (err) {
+    console.error('Error al marcar pedido como listo:', err);
+    return res.status(500).json({
+      success: false,
+      error: err.message || 'No se pudo actualizar el estado del pedido.'
+    });
+  }
+};
+
+router.post('/pedidos/:id/completar', handleCompleteVisualOrder);
+router.patch('/pedidos/:id/completar', handleCompleteVisualOrder);
 
 /**
  * GET /api/pedidos/:id
@@ -433,6 +637,22 @@ const handleRenderVisualOrderPage = async (req, res) => {
       hour: '2-digit',
       minute: '2-digit'
     });
+
+    const isCompleted = order.estado === 'completado';
+    const formatDateTimeEs = (isoStr) => {
+      if (!isoStr) return '';
+      const d = new Date(isoStr);
+      if (isNaN(d.getTime())) return '';
+      return d.toLocaleDateString('es-ES', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+    };
+    const formattedCompletedAt = formatDateTimeEs(order.completado_at);
+    const formattedExpiresAt = formatDateTimeEs(order.expires_at);
 
     const ogTitle = `Pedido #${String(order.id).toUpperCase()} — ${storeName}`;
     const ogDesc = `Cliente: ${order.comprador?.nombre || ''} • ${order.total_articulos} artículo(s) • Total: ${totalFormatted}`;
@@ -777,6 +997,54 @@ const handleRenderVisualOrderPage = async (req, res) => {
       </div>
     </section>
 
+    <!-- Estado del Pedido y Botón "Pedido Listo" (Retención 48h tras culminarse) -->
+    <section
+      id="order-status-banner"
+      style="background: ${isCompleted ? '#ecfdf5' : '#fffbeb'}; border: 1.5px solid ${isCompleted ? '#6ee7b7' : '#fcd34d'}; border-radius: 14px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.85rem; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.04);"
+    >
+      <div id="order-status-text-wrap" style="display: flex; flex-direction: column; gap: 0.25rem;">
+        ${
+          isCompleted
+            ? `
+              <div style="font-size: 1rem; font-weight: 800; color: #065f46; display: flex; align-items: center; gap: 0.45rem;">
+                <span>✅</span>
+                <span>Pedido Listo / Culminado</span>
+              </div>
+              <div style="font-size: 0.82rem; color: #047857; font-weight: 600;">
+                ${formattedCompletedAt ? `Marcado el ${escapeHtml(formattedCompletedAt)} • ` : ''}Este enlace permanecerá guardado por 48 horas (hasta el <strong>${escapeHtml(formattedExpiresAt || 'plazo cumplido')}</strong>) y luego se eliminará automáticamente.
+              </div>
+            `
+            : `
+              <div style="font-size: 0.98rem; font-weight: 800; color: #92400e; display: flex; align-items: center; gap: 0.45rem;">
+                <span>⏳</span>
+                <span>Pedido Pendiente de Confirmación</span>
+              </div>
+              <div style="font-size: 0.8rem; color: #b45309; font-weight: 500;">
+                Cuando la tienda termine de preparar o entregar este pedido, pulsa <strong>Pedido Listo</strong>. Se conservará como respaldo por 48 horas (2 días) y luego se eliminará automáticamente.
+              </div>
+            `
+        }
+      </div>
+
+      <div id="order-status-actions">
+        ${
+          isCompleted
+            ? `<span style="display: inline-flex; align-items: center; gap: 0.35rem; background: #10b981; color: #ffffff; font-weight: 800; font-size: 0.85rem; padding: 0.5rem 1rem; border-radius: 999px;">
+                ✅ Pedido Listo
+              </span>`
+            : `<button
+                type="button"
+                id="btn-mark-order-ready"
+                onclick="markOrderAsReady()"
+                style="background: #10b981; color: #ffffff; border: none; border-radius: 10px; padding: 0.65rem 1.25rem; font-size: 0.92rem; font-weight: 800; cursor: pointer; display: inline-flex; align-items: center; gap: 0.45rem; box-shadow: 0 4px 10px rgba(16, 185, 129, 0.28); transition: transform 0.15s ease, background 0.15s ease;"
+              >
+                <span>✅</span>
+                <span>Pedido Listo</span>
+              </button>`
+        }
+      </div>
+    </section>
+
     <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:1rem; flex-wrap:wrap; gap:0.5rem;">
       <h2 style="font-size:1.15rem; font-weight:800; margin:0; color:#0f172a;">
         🖼️ Fotos y Cantidades Solicitadas (${(order.items || []).length} ${ (order.items || []).length === 1 ? 'referencia' : 'referencias' })
@@ -794,9 +1062,27 @@ const handleRenderVisualOrderPage = async (req, res) => {
       <div style="font-weight: 700; color: #334155; font-size: 0.95rem;">
         📦 <strong>${Number(order.total_articulos || 0)}</strong> unidades en total
       </div>
-      <div style="display: flex; align-items: center; gap: 0.65rem;">
-        <span style="font-size: 0.85rem; font-weight: 700; color: #64748b; text-transform: uppercase;">Total:</span>
-        <span style="font-size: 1.45rem; font-weight: 900; color: var(--brand);">${escapeHtml(totalFormatted)}</span>
+      <div style="display: flex; align-items: center; gap: 0.85rem; flex-wrap: wrap;">
+        <div style="display: flex; align-items: center; gap: 0.5rem;">
+          <span style="font-size: 0.85rem; font-weight: 700; color: #64748b; text-transform: uppercase;">Total:</span>
+          <span style="font-size: 1.45rem; font-weight: 900; color: var(--brand);">${escapeHtml(totalFormatted)}</span>
+        </div>
+        <div id="sticky-order-ready-wrap">
+          ${
+            isCompleted
+              ? `<span style="display: inline-flex; align-items: center; gap: 0.3rem; background: #ecfdf5; color: #065f46; border: 1px solid #6ee7b7; font-weight: 800; font-size: 0.82rem; padding: 0.42rem 0.85rem; border-radius: 999px;">
+                  ✅ Pedido Listo
+                </span>`
+              : `<button
+                  type="button"
+                  id="btn-mark-order-ready-sticky"
+                  onclick="markOrderAsReady()"
+                  style="background: #10b981; color: #ffffff; border: none; border-radius: 10px; padding: 0.52rem 1rem; font-size: 0.88rem; font-weight: 800; cursor: pointer; display: inline-flex; align-items: center; gap: 0.35rem; box-shadow: 0 3px 8px rgba(16, 185, 129, 0.25);"
+                >
+                  ✅ Pedido Listo
+                </button>`
+          }
+        </div>
       </div>
     </div>
   </div>
@@ -813,6 +1099,9 @@ const handleRenderVisualOrderPage = async (req, res) => {
   </div>
 
   <script>
+    var ORDER_ID = ${JSON.stringify(String(order.id))};
+    var isSubmittingReady = false;
+
     function openLightbox(url, title, qty) {
       var lb = document.getElementById('lightbox');
       var img = document.getElementById('lightbox-img');
@@ -824,11 +1113,89 @@ const handleRenderVisualOrderPage = async (req, res) => {
     function closeLightbox() {
       document.getElementById('lightbox').classList.remove('active');
     }
+    function formatLocalDate(isoStr) {
+      if (!isoStr) return '';
+      var d = new Date(isoStr);
+      if (isNaN(d.getTime())) return '';
+      return d.toLocaleDateString('es-ES', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+    }
+    async function markOrderAsReady() {
+      if (isSubmittingReady) return;
+      var confirmed = window.confirm(
+        '¿Confirmas que este pedido ya está LISTO?\\n\\nEl enlace se conservará guardado por 48 horas (2 días) como respaldo y luego se eliminará automáticamente.'
+      );
+      if (!confirmed) return;
+
+      isSubmittingReady = true;
+      var topBtn = document.getElementById('btn-mark-order-ready');
+      var stickyBtn = document.getElementById('btn-mark-order-ready-sticky');
+      if (topBtn) {
+        topBtn.disabled = true;
+        topBtn.textContent = '⏳ Guardando...';
+      }
+      if (stickyBtn) {
+        stickyBtn.disabled = true;
+        stickyBtn.textContent = '⏳ Guardando...';
+      }
+
+      try {
+        var res = await fetch('/api/pedidos/' + encodeURIComponent(ORDER_ID) + '/completar', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' }
+        });
+        var result = await res.json();
+        if (!res.ok || !result.success) {
+          alert(result.error || 'No se pudo marcar el pedido como listo.');
+          if (topBtn) { topBtn.disabled = false; topBtn.textContent = '✅ Pedido Listo'; }
+          if (stickyBtn) { stickyBtn.disabled = false; stickyBtn.textContent = '✅ Pedido Listo'; }
+          isSubmittingReady = false;
+          return;
+        }
+
+        var updated = result.data || {};
+        var doneText = formatLocalDate(updated.completado_at);
+        var expText = formatLocalDate(updated.expires_at);
+
+        var banner = document.getElementById('order-status-banner');
+        if (banner) {
+          banner.style.background = '#ecfdf5';
+          banner.style.borderColor = '#6ee7b7';
+        }
+        var textWrap = document.getElementById('order-status-text-wrap');
+        if (textWrap) {
+          textWrap.innerHTML =
+            '<div style="font-size: 1rem; font-weight: 800; color: #065f46; display: flex; align-items: center; gap: 0.45rem;"><span>✅</span><span>Pedido Listo / Culminado</span></div>' +
+            '<div style="font-size: 0.82rem; color: #047857; font-weight: 600;">' +
+            (doneText ? 'Marcado el ' + doneText + ' • ' : '') +
+            'Este enlace permanecerá guardado por 48 horas (hasta el <strong>' + (expText || 'plazo cumplido') + '</strong>) y luego se eliminará automáticamente.</div>';
+        }
+        var actionsWrap = document.getElementById('order-status-actions');
+        if (actionsWrap) {
+          actionsWrap.innerHTML = '<span style="display: inline-flex; align-items: center; gap: 0.35rem; background: #10b981; color: #ffffff; font-weight: 800; font-size: 0.85rem; padding: 0.5rem 1rem; border-radius: 999px;">✅ Pedido Listo</span>';
+        }
+        var stickyWrap = document.getElementById('sticky-order-ready-wrap');
+        if (stickyWrap) {
+          stickyWrap.innerHTML = '<span style="display: inline-flex; align-items: center; gap: 0.3rem; background: #ecfdf5; color: #065f46; border: 1px solid #6ee7b7; font-weight: 800; font-size: 0.82rem; padding: 0.42rem 0.85rem; border-radius: 999px;">✅ Pedido Listo</span>';
+        }
+      } catch (err) {
+        alert('Error de conexión al marcar el pedido como listo. Inténtalo de nuevo.');
+        if (topBtn) { topBtn.disabled = false; topBtn.textContent = '✅ Pedido Listo'; }
+        if (stickyBtn) { stickyBtn.disabled = false; stickyBtn.textContent = '✅ Pedido Listo'; }
+        isSubmittingReady = false;
+      }
+    }
   </script>
 </body>
 </html>`;
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     return res.status(200).send(html);
   } catch (err) {
     console.error('Error al renderizar página visual del pedido:', err);
