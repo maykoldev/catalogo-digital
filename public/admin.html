@@ -174,6 +174,187 @@
       border-color: var(--primary);
       box-shadow: var(--shadow-sm);
     }
+
+    /* Estilos para Subida Directa Multi-Producto y Multi-Foto */
+    .bulk-mode-tabs {
+      display: flex;
+      gap: 0.5rem;
+      border-bottom: 1px solid var(--border-light);
+      margin-bottom: 1rem;
+      flex-wrap: wrap;
+    }
+    .bulk-mode-tab {
+      padding: 0.6rem 1rem;
+      font-size: 0.85rem;
+      font-weight: 700;
+      color: var(--text-muted);
+      background: transparent;
+      border: none;
+      border-bottom: 3px solid transparent;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      transition: var(--transition);
+    }
+    .bulk-mode-tab:hover {
+      color: var(--text-main);
+    }
+    .bulk-mode-tab.active {
+      color: var(--primary);
+      border-bottom-color: var(--primary);
+      background: #eef2ff;
+      border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+    }
+    .bulk-dropzone {
+      border: 2px dashed #a5b4fc;
+      background: #f8fafc;
+      border-radius: var(--radius-md);
+      padding: 1rem;
+      transition: var(--transition);
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+    .bulk-dropzone.drag-over {
+      border-color: var(--primary);
+      background: #eef2ff;
+      box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.12);
+    }
+    .bulk-batch-bar {
+      background: #f8fafc;
+      border: 1px solid var(--border-light);
+      border-radius: var(--radius-md);
+      padding: 0.75rem 0.9rem;
+      margin-bottom: 0.875rem;
+    }
+    .bulk-batch-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+      gap: 0.5rem;
+      margin-top: 0.6rem;
+    }
+    .bulk-products-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.85rem;
+      max-height: 440px;
+      overflow-y: auto;
+      padding-right: 0.25rem;
+    }
+    .bulk-product-card {
+      border: 1px solid var(--border-light);
+      border-radius: var(--radius-md);
+      background: #fff;
+      padding: 0.85rem;
+      transition: var(--transition);
+    }
+    .bulk-product-card.drag-over {
+      border-color: var(--primary);
+      background: #eef2ff;
+      box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.15);
+    }
+    .bulk-product-card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      padding-bottom: 0.55rem;
+      margin-bottom: 0.75rem;
+      border-bottom: 1px solid var(--border-light);
+      flex-wrap: wrap;
+    }
+    .bulk-product-card-body {
+      display: grid;
+      grid-template-columns: 230px 1fr;
+      gap: 0.9rem;
+      align-items: start;
+    }
+    @media (max-width: 760px) {
+      .bulk-product-card-body {
+        grid-template-columns: 1fr;
+      }
+    }
+    .bulk-photos-panel {
+      background: var(--bg-surface-secondary);
+      border: 1px dashed var(--border-light);
+      border-radius: var(--radius-md);
+      padding: 0.6rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+    }
+    .bulk-photo-strip {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 0.4rem;
+    }
+    .bulk-photo-thumb {
+      position: relative;
+      aspect-ratio: 1 / 1;
+      border-radius: var(--radius-sm);
+      overflow: hidden;
+      border: 1.5px solid var(--border-light);
+      background: #fff;
+    }
+    .bulk-photo-thumb.is-cover {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 1px var(--primary);
+    }
+    .bulk-photo-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .bulk-photo-badge {
+      position: absolute;
+      left: 3px;
+      top: 3px;
+      background: rgba(15, 23, 42, 0.8);
+      color: #fff;
+      font-size: 0.62rem;
+      font-weight: 700;
+      padding: 1px 4px;
+      border-radius: 4px;
+      line-height: 1.2;
+    }
+    .bulk-photo-thumb.is-cover .bulk-photo-badge {
+      background: var(--primary);
+    }
+    .bulk-photo-actions {
+      position: absolute;
+      right: 3px;
+      top: 3px;
+      display: flex;
+      gap: 2px;
+    }
+    .bulk-photo-btn {
+      width: 20px;
+      height: 20px;
+      border-radius: 4px;
+      border: none;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.65rem;
+      font-weight: 700;
+      line-height: 1;
+      padding: 0;
+    }
+    .bulk-fields-grid {
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      gap: 0.55rem;
+    }
+    .bulk-field-label {
+      display: block;
+      font-size: 0.72rem;
+      font-weight: 700;
+      color: var(--text-muted);
+      margin-bottom: 0.2rem;
+    }
   </style>
 </head>
 <body>
@@ -262,8 +443,8 @@
           </button>
 
           <button id="btn-bulk-upload" class="btn btn-secondary" style="border-color: var(--primary); color: var(--primary); font-weight: 700; background: #eef2ff;">
-            <span>📥</span>
-            <span>Carga Masiva (Excel / CSV)</span>
+            <span>📦</span>
+            <span>Subir Varios Productos</span>
           </button>
 
           <button id="btn-new-product" class="btn btn-primary">
@@ -623,13 +804,13 @@
         <div class="modal-body">
           <input type="hidden" id="prod-id" />
 
-          <!-- Acceso rápido a Carga Masiva dentro del modal de Nuevo Producto -->
+          <!-- Acceso rápido a Subida de Varios Productos dentro del modal de Nuevo Producto -->
           <div id="prod-modal-bulk-banner" style="background: #eef2ff; border: 1px solid #c7d2fe; border-radius: var(--radius-md); padding: 0.65rem 0.875rem; margin-bottom: 1rem; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
             <div style="font-size: 0.8rem; color: #1e1b4b; font-weight: 600;">
-              📥 ¿Quieres subir varios productos con Excel o CSV?
+              📦 ¿Quieres subir varios productos a la vez sin usar Excel?
             </div>
             <button type="button" id="btn-switch-to-bulk" class="btn btn-primary btn-sm" style="padding: 0.3rem 0.75rem; font-size: 0.78rem;">
-              Abrir Carga Masiva y Plantillas →
+              Subir Varios Productos →
             </button>
           </div>
 
@@ -762,25 +943,17 @@
     </div>
   </div>
 
-  <!-- MODAL: Carga Masiva de Productos por Tienda (Excel .xlsx / CSV .csv) -->
+  <!-- MODAL: Subida de Varios Productos a la Vez (Directa Multi-Foto + Excel/CSV/Storage) -->
   <div id="bulk-upload-modal" class="modal-overlay" style="z-index: 1100;">
-    <div class="modal-content" style="max-width: 960px;">
+    <div class="modal-content" style="max-width: 1120px; width: 96%;">
       <div class="modal-header">
-        <h3 class="modal-title" id="bulk-modal-title">📥 Carga Masiva de Productos (Excel / CSV)</h3>
+        <h3 class="modal-title" id="bulk-modal-title">📦 Subir Varios Productos a la Vez</h3>
         <button id="close-bulk-modal" class="modal-close">✕</button>
       </div>
 
       <div class="modal-body">
-        <!-- Aviso de Aislamiento por Tienda -->
-        <div style="background: #eef2ff; border: 1px solid #c7d2fe; border-radius: var(--radius-md); padding: 0.75rem 1rem; margin-bottom: 1rem; display: flex; align-items: center; gap: 0.75rem;">
-          <span style="font-size: 1.35rem;">🔒</span>
-          <div style="font-size: 0.8125rem; color: #1e1b4b; line-height: 1.4;">
-            <strong>Catálogos Independientes por Tienda:</strong> Todos los productos de este archivo se asignarán <strong>exclusivamente</strong> a la tienda que selecciones abajo, sin mezclarse con otros comercios.
-          </div>
-        </div>
-
         <!-- Paso 1: Selección de Tienda y Carpeta de Storage -->
-        <div class="form-row" style="margin-bottom: 1rem;">
+        <div class="form-row" style="margin-bottom: 0.9rem;">
           <div class="form-group" style="margin-bottom: 0;">
             <label for="bulk-client-id" class="form-label">1. Tienda / Catálogo Destino *</label>
             <select id="bulk-client-id" class="form-select" required style="font-weight: 700;">
@@ -789,22 +962,62 @@
           </div>
 
           <div class="form-group" style="margin-bottom: 0;">
-            <label for="bulk-storage-folder" class="form-label">Carpeta de Fotos en Storage de esta Tienda (Opcional)</label>
+            <label for="bulk-storage-folder" class="form-label">Carpeta en Storage para las Fotos (Opcional)</label>
             <select id="bulk-storage-folder" class="form-select">
-              <option value="">-- Sin carpeta específica --</option>
+              <option value="">-- Automática (subidas) --</option>
             </select>
             <small style="color: var(--text-subtle); font-size: 0.72rem;">
-              Vincula nombres de fotos del Excel/CSV con las imágenes de esta carpeta o genera un Excel con todas sus fotos.
+              Las fotos que subas desde tu PC o celular se guardarán automáticamente en esta carpeta de Storage.
             </small>
           </div>
         </div>
 
-        <!-- Paso 2: Descarga de Plantillas y Subida de Archivo Excel / CSV -->
-        <div style="background: var(--bg-surface-secondary); border: 1px solid var(--border-light); border-radius: var(--radius-md); padding: 1rem; margin-bottom: 1rem;">
+        <!-- Selector de Modo: Subida Directa (sin Excel) vs Excel / CSV / Carpeta Storage -->
+        <div class="bulk-mode-tabs" role="tablist">
+          <button type="button" id="btn-bulk-tab-direct" class="bulk-mode-tab active" data-bulk-tab="direct">
+            <span>🚀</span>
+            <span>Subida Directa desde la Página (Sin Excel)</span>
+          </button>
+          <button type="button" id="btn-bulk-tab-file" class="bulk-mode-tab" data-bulk-tab="file">
+            <span>📊</span>
+            <span>Importar Excel / CSV / Carpeta Storage</span>
+          </button>
+        </div>
+
+        <!-- Input oculto reutilizable para añadir 1 o más fotos desde PC/celular a un producto específico -->
+        <input type="file" id="bulk-row-photos-input" accept="image/jpeg,image/png,image/webp,image/gif" multiple style="display: none;" />
+
+        <!-- PANEL MODO 1: Subida Directa (Sin Excel) -->
+        <div id="bulk-panel-direct" style="margin-bottom: 1rem;">
+          <div id="bulk-multi-dropzone" class="bulk-dropzone">
+            <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem;">
+              <div>
+                <div style="font-weight: 800; font-size: 0.9rem; color: var(--text-main);">
+                  Agrega varios productos aquí mismo — cada uno puede llevar 1, 2 o más fotos
+                </div>
+                <div style="font-size: 0.76rem; color: var(--text-muted); margin-top: 0.15rem;">
+                  Crea productos manualmente o selecciona varias fotos a la vez (o arrástralas aquí) para generar 1 producto por foto. Luego puedes agregar fotos extra a cualquier producto.
+                </div>
+              </div>
+              <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+                <input type="file" id="bulk-multi-photos-input" accept="image/jpeg,image/png,image/webp,image/gif" multiple style="display: none;" />
+                <button type="button" id="btn-add-bulk-row" class="btn btn-primary btn-sm">
+                  ➕ Agregar Producto
+                </button>
+                <button type="button" id="btn-bulk-photos-per-product" class="btn btn-secondary btn-sm" style="border-color: var(--primary); color: var(--primary); font-weight: 700; background: #fff;">
+                  📸 Crear 1 Producto por Foto (PC / Celular)
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- PANEL MODO 2: Excel / CSV / Carpeta Storage -->
+        <div id="bulk-panel-file" style="display: none; background: var(--bg-surface-secondary); border: 1px solid var(--border-light); border-radius: var(--radius-md); padding: 1rem; margin-bottom: 1rem;">
           <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 0.875rem;">
             <div>
               <div style="font-weight: 700; font-size: 0.875rem; color: var(--text-main);">
-                2. Descarga una Plantilla o Sube tu Archivo (.xlsx / .csv)
+                Descarga una Plantilla o Sube tu Archivo (.xlsx / .csv)
               </div>
               <div style="font-size: 0.75rem; color: var(--text-muted);">
                 Columnas soportadas: <code>codigo</code>, <code>nombre</code>, <code>categoria</code>, <code>precio</code>, <code>precio_mayor</code>, <code>inventario</code>, <code>descripcion</code>, <code>imagen_url</code>
@@ -829,11 +1042,8 @@
             <button type="button" id="btn-Trigger-bulk-file" class="btn btn-primary btn-sm" onclick="document.getElementById('bulk-file-input').click()">
               📂 Seleccionar Archivo Excel (.xlsx) o CSV (.csv)
             </button>
-            <button type="button" id="btn-load-folder-rows" class="btn btn-secondary btn-sm" title="Cargar directamente todas las fotos de la carpeta de Storage seleccionada en la tabla para ponerles nombre y precio aquí mismo">
-              🖼️ Cargar Fotos de la Carpeta en Tabla
-            </button>
-            <button type="button" id="btn-add-bulk-row" class="btn btn-secondary btn-sm">
-              ➕ Añadir Fila Manual
+            <button type="button" id="btn-load-folder-rows" class="btn btn-secondary btn-sm" title="Cargar directamente todas las fotos de la carpeta de Storage seleccionada en la lista para ponerles nombre y precio aquí mismo">
+              🖼️ Cargar Fotos de la Carpeta en Lista
             </button>
             <span id="bulk-file-status" style="font-size: 0.8125rem; color: var(--text-muted); font-weight: 600;">
               Ningún archivo cargado aún.
@@ -841,47 +1051,113 @@
           </div>
         </div>
 
-        <!-- Paso 3: Previsualización y Edición Rápida antes de Guardar -->
-        <div id="bulk-preview-container" style="display: none;">
-          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem;">
-            <div style="font-weight: 700; font-size: 0.9rem; color: var(--text-main);" id="bulk-preview-summary">
-              Productos listos para importar: 0
+        <!-- Barra Rápida: Valores en Lote (Aplicar a Todos los Productos) -->
+        <div id="bulk-batch-defaults-bar" class="bulk-batch-bar" style="display: none;">
+          <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;">
+            <div style="font-weight: 800; font-size: 0.82rem; color: #1e1b4b;">
+              ⚡ Valores en lote (opcional): rellena los campos comunes una sola vez y aplícalos a todos
             </div>
-            <button type="button" id="btn-clear-bulk-rows" class="btn btn-outline btn-sm" style="color: #ef4444; font-size: 0.75rem; padding: 0.2rem 0.6rem;">
-              Limpiar lista
-            </button>
+            <div style="display: flex; gap: 0.4rem; flex-wrap: wrap;">
+              <button type="button" id="btn-apply-batch-empty" class="btn btn-secondary btn-sm" style="font-size: 0.74rem; padding: 0.25rem 0.6rem;" title="Completa solo los campos que estén vacíos o en 0">
+                ✨ Llenar solo vacíos
+              </button>
+              <button type="button" id="btn-apply-batch-all" class="btn btn-primary btn-sm" style="font-size: 0.74rem; padding: 0.25rem 0.65rem;" title="Aplica los campos llenos a todos los productos de la lista">
+                ⚡ Aplicar a todos
+              </button>
+            </div>
           </div>
 
-          <div class="table-responsive" style="max-height: 330px; overflow-y: auto; border: 1px solid var(--border-light); border-radius: var(--radius-md);">
-            <table class="admin-table" style="font-size: 0.8125rem;">
-              <thead style="position: sticky; top: 0; z-index: 5; background: #f8fafc;">
-                <tr>
-                  <th style="width: 36px;">#</th>
-                  <th style="width: 92px;">Imagen</th>
-                  <th style="width: 115px;">Código</th>
-                  <th style="min-width: 170px;">Nombre del Producto *</th>
-                  <th style="width: 125px;">Categoría</th>
-                  <th style="width: 105px;">Precio Detal *</th>
-                  <th style="width: 205px;">Precio Mayor y Condición</th>
-                  <th style="width: 85px;">Stock</th>
-                  <th style="min-width: 140px;">Descripción</th>
-                  <th style="width: 46px; text-align: center;">✕</th>
-                </tr>
-              </thead>
-              <tbody id="bulk-preview-tbody">
-                <!-- Filas editables de previsualización -->
-              </tbody>
-            </table>
+          <div class="bulk-batch-grid">
+            <div>
+              <label class="bulk-field-label" for="bulk-batch-codigo">Código común</label>
+              <input type="text" id="bulk-batch-codigo" class="form-control" style="padding: 0.3rem 0.5rem; font-size: 0.8rem; font-family: monospace;" placeholder="Ej: 8820" />
+            </div>
+            <div>
+              <label class="bulk-field-label" for="bulk-batch-categoria">Categoría común</label>
+              <input type="text" id="bulk-batch-categoria" list="category-options" class="form-control" style="padding: 0.3rem 0.5rem; font-size: 0.8rem;" placeholder="Ej: PERFORADORES" />
+            </div>
+            <div>
+              <label class="bulk-field-label" for="bulk-batch-precio">Precio Detal</label>
+              <input type="number" step="0.01" min="0" id="bulk-batch-precio" class="form-control" style="padding: 0.3rem 0.5rem; font-size: 0.8rem;" placeholder="Ej: 25" />
+            </div>
+            <div>
+              <label class="bulk-field-label" for="bulk-batch-precio-mayor">Precio Mayor</label>
+              <input type="number" step="0.01" min="0" id="bulk-batch-precio-mayor" class="form-control" style="padding: 0.3rem 0.5rem; font-size: 0.8rem;" placeholder="Ej: 264" />
+            </div>
+            <div>
+              <label class="bulk-field-label" for="bulk-batch-modalidad">Modalidad Mayor</label>
+              <select id="bulk-batch-modalidad" class="form-select" style="padding: 0.3rem 1.4rem 0.3rem 0.45rem; font-size: 0.78rem;">
+                <option value="">— No cambiar —</option>
+                <option value="docena">Docena</option>
+                <option value="unidades">Al mayor (unid.)</option>
+              </select>
+            </div>
+            <div>
+              <label class="bulk-field-label" for="bulk-batch-condicion">Condición Mayor</label>
+              <select id="bulk-batch-condicion" class="form-select" style="padding: 0.3rem 1.4rem 0.3rem 0.45rem; font-size: 0.78rem;">
+                <option value="">— No cambiar —</option>
+                <option value="docena">(docena)</option>
+                <option value="3">≥ 3 unid.</option>
+                <option value="6">≥ 6 unid.</option>
+                <option value="12">≥ 12 unid.</option>
+              </select>
+            </div>
+            <div>
+              <label class="bulk-field-label" for="bulk-batch-inventario">Stock común</label>
+              <input type="number" step="1" min="0" id="bulk-batch-inventario" class="form-control" style="padding: 0.3rem 0.5rem; font-size: 0.8rem;" placeholder="Ej: 100" />
+            </div>
+            <div>
+              <label class="bulk-field-label" for="bulk-batch-mostrar-stock">Mostrar Stock</label>
+              <select id="bulk-batch-mostrar-stock" class="form-select" style="padding: 0.3rem 1.4rem 0.3rem 0.45rem; font-size: 0.78rem;">
+                <option value="">— No cambiar —</option>
+                <option value="true">Sí, mostrar</option>
+                <option value="false">No, ocultar</option>
+              </select>
+            </div>
+            <div style="grid-column: span 2;">
+              <label class="bulk-field-label" for="bulk-batch-descripcion">Descripción común</label>
+              <input type="text" id="bulk-batch-descripcion" class="form-control" style="padding: 0.3rem 0.5rem; font-size: 0.8rem;" placeholder="Opcional..." />
+            </div>
+          </div>
+        </div>
+
+        <!-- Paso 3: Lista Editable de Productos Multi-Foto -->
+        <div id="bulk-preview-container" style="display: none;">
+          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.6rem; flex-wrap: wrap; gap: 0.5rem;">
+            <div style="font-weight: 700; font-size: 0.9rem; color: var(--text-main);" id="bulk-preview-summary">
+              Productos en lista: 0
+            </div>
+            <div style="display: flex; gap: 0.5rem; align-items: center;">
+              <button type="button" id="btn-add-bulk-row-top" class="btn btn-secondary btn-sm" style="font-size: 0.75rem; padding: 0.25rem 0.65rem;">
+                ➕ Agregar Producto
+              </button>
+              <button type="button" id="btn-clear-bulk-rows" class="btn btn-outline btn-sm" style="color: #ef4444; font-size: 0.75rem; padding: 0.25rem 0.65rem;">
+                Limpiar lista
+              </button>
+            </div>
+          </div>
+
+          <div id="bulk-preview-list" class="bulk-products-list">
+            <!-- Tarjetas editables de productos con galería multi-foto -->
+          </div>
+
+          <div style="margin-top: 0.75rem; display: flex; justify-content: center;">
+            <button type="button" id="btn-add-bulk-row-bottom" class="btn btn-secondary btn-sm" style="width: 100%; border-style: dashed; padding: 0.55rem; font-weight: 700; color: var(--primary);">
+              ➕ Agregar otro producto a este lote
+            </button>
           </div>
         </div>
       </div>
 
-      <div class="modal-footer" style="justify-content: space-between; flex-wrap: wrap;">
-        <div id="bulk-target-store-badge" style="font-size: 0.8125rem; font-weight: 700; color: var(--primary);"></div>
+      <div class="modal-footer" style="justify-content: space-between; flex-wrap: wrap; gap: 0.75rem;">
+        <div style="display: flex; flex-direction: column; gap: 0.15rem;">
+          <div id="bulk-target-store-badge" style="font-size: 0.8125rem; font-weight: 700; color: var(--primary);"></div>
+          <div id="bulk-upload-progress" style="font-size: 0.75rem; color: var(--text-muted); font-weight: 600;"></div>
+        </div>
         <div style="display: flex; gap: 0.5rem;">
           <button type="button" id="cancel-bulk-btn" class="btn btn-secondary">Cancelar</button>
           <button type="button" id="submit-bulk-btn" class="btn btn-primary" disabled>
-            🚀 Importar Productos a esta Tienda
+            🚀 Guardar Productos en esta Tienda
           </button>
         </div>
       </div>
@@ -1019,6 +1295,6 @@
 
   <!-- Scripts -->
   <script src="/js/env-config.js"></script>
-  <script src="/js/admin.js?v=code4"></script>
+  <script src="/js/admin.js?v=bulk5"></script>
 </body>
 </html>

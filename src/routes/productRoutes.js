@@ -21,10 +21,10 @@ const uploadSpreadsheet = multer({
   limits: { fileSize: 10 * 1024 * 1024 }
 });
 
-// Middleware para soportar subida de una o múltiples imágenes por producto
+// Middleware para soportar subida de una o múltiples imágenes por producto o carga masiva
 const uploadProductImages = upload.fields([
-  { name: 'imagen', maxCount: 20 },
-  { name: 'imagenes', maxCount: 20 }
+  { name: 'imagen', maxCount: 50 },
+  { name: 'imagenes', maxCount: 50 }
 ]);
 
 /**

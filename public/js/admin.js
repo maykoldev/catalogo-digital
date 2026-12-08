@@ -32,7 +32,9 @@ const adminState = {
   productImages: [], // Lista de imágenes del producto en creación/edición [{ id, url, previewUrl, file, name }]
   bulk: {
     rows: [],
-    pickingRowIndex: null
+    pickingRowIndex: null,
+    uploadingRowIndex: null,
+    activeTab: 'direct'
   }
 };
 
@@ -2558,7 +2560,14 @@ function renderStorageExplorer() {
 
   // Renderizar archivos de imagen
   const currentSelectedUrl = getCurrentlySelectedUrlForTarget();
-  const isProductMultiSelect = selectMode && adminState.galleryTarget === 'product';
+  const isProductMultiSelect =
+    selectMode && (adminState.galleryTarget === 'product' || adminState.galleryTarget === 'bulk-row');
+  const activeMultiImages =
+    adminState.galleryTarget === 'bulk-row'
+      ? (adminState.bulk.pickingRowIndex !== null && adminState.bulk.rows[adminState.bulk.pickingRowIndex]
+          ? ensureBulkRowImages(adminState.bulk.rows[adminState.bulk.pickingRowIndex])
+          : [])
+      : adminState.productImages;
   const multiSelectBar = document.getElementById('gallery-multiselect-bar');
   const multiSelectText = document.getElementById('gallery-multiselect-text');
   const finishGalleryBtn = document.getElementById('btn-finish-gallery-select');
@@ -2566,12 +2575,16 @@ function renderStorageExplorer() {
   if (multiSelectBar) {
     if (isProductMultiSelect) {
       multiSelectBar.style.display = 'flex';
-      const count = adminState.productImages.length;
+      const count = activeMultiImages.length;
+      const targetLabel =
+        adminState.galleryTarget === 'bulk-row' && adminState.bulk.pickingRowIndex !== null
+          ? `el producto #${adminState.bulk.pickingRowIndex + 1}`
+          : 'este producto';
       if (multiSelectText) {
         multiSelectText.textContent =
           count > 0
-            ? `✅ ${count} ${count === 1 ? 'imagen seleccionada' : 'imágenes seleccionadas'} para este producto. Haz clic en más fotos para agregarlas o quitarlas.`
-            : 'Haz clic en una o varias imágenes para agregarlas a este producto.';
+            ? `✅ ${count} ${count === 1 ? 'imagen seleccionada' : 'imágenes seleccionadas'} para ${targetLabel}. Haz clic en más fotos para agregarlas o quitarlas.`
+            : `Haz clic en una o varias imágenes para agregarlas a ${targetLabel}.`;
       }
       if (finishGalleryBtn) {
         finishGalleryBtn.textContent = `✅ Listo (${count} ${count === 1 ? 'imagen' : 'imágenes'})`;
@@ -2583,7 +2596,7 @@ function renderStorageExplorer() {
 
   visibleFiles.forEach((img) => {
     const prodImgIdx = isProductMultiSelect
-      ? adminState.productImages.findIndex((item) => item.url === img.url)
+      ? activeMultiImages.findIndex((item) => item.url === img.url)
       : -1;
     const isSelected = isProductMultiSelect
       ? prodImgIdx !== -1
@@ -2697,11 +2710,26 @@ function selectGalleryImage(url, filename = '') {
   } else if (adminState.galleryTarget === 'bulk-row') {
     const rowIdx = adminState.bulk.pickingRowIndex;
     if (rowIdx !== null && adminState.bulk.rows[rowIdx]) {
-      adminState.bulk.rows[rowIdx].imagen_url = url;
+      const row = adminState.bulk.rows[rowIdx];
+      const imgs = ensureBulkRowImages(row);
+      const existingIdx = imgs.findIndex((item) => item.url === url);
+      if (existingIdx !== -1) {
+        imgs.splice(existingIdx, 1);
+        showToast(`Imagen quitada del producto #${rowIdx + 1}.`);
+      } else {
+        imgs.push({
+          id: `bulk_storage_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          url,
+          previewUrl: url,
+          file: null,
+          name: filename || url.split('/').pop() || 'Storage'
+        });
+        showToast(`Imagen agregada al producto #${rowIdx + 1} (${imgs.length} foto${imgs.length === 1 ? '' : 's'}).`);
+      }
+      row.imagen_url = imgs[0] ? imgs[0].url || '' : '';
       renderBulkPreviewTable();
+      renderStorageExplorer();
     }
-    galleryModal.classList.remove('active');
-    showToast('Imagen seleccionada desde Storage.');
   } else {
     // Selección múltiple para imágenes de un producto
     const existingIdx = adminState.productImages.findIndex((item) => item.url === url);
@@ -2724,8 +2752,169 @@ function selectGalleryImage(url, filename = '') {
 }
 
 // ==========================================================
-// CARGA MASIVA DE PRODUCTOS POR TIENDA (EXCEL .XLSX / CSV)
+// SUBIDA DE VARIOS PRODUCTOS A LA VEZ (DIRECTA MULTI-FOTO + EXCEL/CSV)
 // ==========================================================
+
+const BULK_ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+const BULK_MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10MB por foto
+
+function createEmptyBulkRow(overrides = {}) {
+  const row = {
+    codigo: '',
+    nombre: '',
+    categoria: 'General',
+    precio: 0,
+    precio_mayor: null,
+    modalidad_mayor: 'docena',
+    minimo_mayor: null,
+    inventario: 10,
+    mostrar_stock: false,
+    descripcion: '',
+    imagen_url: '',
+    images: [],
+    ...overrides
+  };
+  ensureBulkRowImages(row);
+  return row;
+}
+
+function ensureBulkRowImages(row) {
+  if (!row) return [];
+  if (!Array.isArray(row.images)) {
+    row.images = [];
+    const seen = new Set();
+    const rawList = Array.isArray(row.imagenes) ? row.imagenes : [];
+    rawList.forEach((url) => {
+      const clean = String(url || '').trim();
+      if (clean && !seen.has(clean)) {
+        seen.add(clean);
+        row.images.push({
+          id: `bulk_init_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          url: clean,
+          previewUrl: clean,
+          file: null,
+          name: clean.split('/').pop() || 'Imagen'
+        });
+      }
+    });
+    const singleUrl = String(row.imagen_url || '').trim();
+    if (singleUrl && !seen.has(singleUrl)) {
+      seen.add(singleUrl);
+      row.images.unshift({
+        id: `bulk_init_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        url: singleUrl,
+        previewUrl: singleUrl,
+        file: null,
+        name: singleUrl.split('/').pop() || 'Imagen'
+      });
+    }
+  }
+  row.imagen_url = row.images[0] ? row.images[0].url || '' : '';
+  return row.images;
+}
+
+function normalizeBulkRow(raw = {}) {
+  const row = createEmptyBulkRow({
+    codigo: raw.codigo !== undefined && raw.codigo !== null ? String(raw.codigo).trim() : '',
+    nombre: raw.nombre !== undefined && raw.nombre !== null ? String(raw.nombre) : '',
+    categoria: raw.categoria && String(raw.categoria).trim() ? String(raw.categoria).trim() : 'General',
+    precio: raw.precio !== undefined && raw.precio !== null && raw.precio !== '' ? Number(raw.precio) : 0,
+    precio_mayor:
+      raw.precio_mayor !== undefined && raw.precio_mayor !== null && raw.precio_mayor !== '' && Number(raw.precio_mayor) > 0
+        ? Number(raw.precio_mayor)
+        : null,
+    modalidad_mayor: raw.modalidad_mayor === 'unidades' ? 'unidades' : 'docena',
+    minimo_mayor:
+      raw.minimo_mayor !== undefined && raw.minimo_mayor !== null && raw.minimo_mayor !== '' && Number(raw.minimo_mayor) >= 1
+        ? Math.floor(Number(raw.minimo_mayor))
+        : null,
+    inventario:
+      raw.inventario !== undefined && raw.inventario !== null && raw.inventario !== ''
+        ? Math.max(0, parseInt(raw.inventario, 10) || 0)
+        : 10,
+    mostrar_stock: Boolean(raw.mostrar_stock),
+    descripcion: raw.descripcion ? String(raw.descripcion) : '',
+    imagen_url: raw.imagen_url ? String(raw.imagen_url).trim() : '',
+    imagenes: Array.isArray(raw.imagenes) ? raw.imagenes : undefined,
+    images: Array.isArray(raw.images) ? raw.images : undefined
+  });
+  ensureBulkRowImages(row);
+  return row;
+}
+
+function isBulkRowCompletelyEmpty(row) {
+  if (!row) return true;
+  const imgs = ensureBulkRowImages(row);
+  return (
+    String(row.nombre || '').trim() === '' &&
+    String(row.codigo || '').trim() === '' &&
+    String(row.descripcion || '').trim() === '' &&
+    imgs.length === 0 &&
+    (!row.precio || Number(row.precio) === 0) &&
+    !row.precio_mayor
+  );
+}
+
+function revokeBulkRowPreviewUrls(row) {
+  if (!row || !Array.isArray(row.images)) return;
+  row.images.forEach((img) => {
+    if (img && img.file && img.previewUrl && img.previewUrl.startsWith('blob:')) {
+      try {
+        URL.revokeObjectURL(img.previewUrl);
+      } catch (_) {}
+    }
+  });
+}
+
+function revokeAllBulkPreviewUrls() {
+  (adminState.bulk.rows || []).forEach(revokeBulkRowPreviewUrls);
+}
+
+function cleanFilenameToProductName(filename = '') {
+  return String(filename || '')
+    .replace(/\.[^/.]+$/, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function filterValidBulkImageFiles(fileList) {
+  const valid = [];
+  let rejectedType = 0;
+  let rejectedSize = 0;
+
+  Array.from(fileList || []).forEach((file) => {
+    if (!file) return;
+    if (!BULK_ALLOWED_IMAGE_TYPES.includes(file.type)) {
+      rejectedType += 1;
+      return;
+    }
+    if (file.size > BULK_MAX_IMAGE_BYTES) {
+      rejectedSize += 1;
+      return;
+    }
+    valid.push(file);
+  });
+
+  if (rejectedType > 0) {
+    showToast(`${rejectedType} archivo(s) omitido(s): solo se admiten JPG, PNG, WEBP o GIF.`, 'error');
+  }
+  if (rejectedSize > 0) {
+    showToast(`${rejectedSize} imagen(es) omitida(s): superan el límite de 10 MB.`, 'error');
+  }
+
+  return valid;
+}
+
+function buildLocalImageEntry(file) {
+  return {
+    id: `bulk_file_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    url: '',
+    previewUrl: URL.createObjectURL(file),
+    file,
+    name: file.name || 'Foto'
+  };
+}
 
 function findMatchingStorageFolderForClient(clientObj) {
   if (!clientObj) return '';
@@ -2746,24 +2935,236 @@ function findMatchingStorageFolderForClient(clientObj) {
   return match ? match.path : '';
 }
 
+function switchBulkModalTab(tabName = 'direct') {
+  adminState.bulk.activeTab = tabName === 'file' ? 'file' : 'direct';
+  const directBtn = document.getElementById('btn-bulk-tab-direct');
+  const fileBtn = document.getElementById('btn-bulk-tab-file');
+  const directPanel = document.getElementById('bulk-panel-direct');
+  const filePanel = document.getElementById('bulk-panel-file');
+
+  if (directBtn) directBtn.classList.toggle('active', adminState.bulk.activeTab === 'direct');
+  if (fileBtn) fileBtn.classList.toggle('active', adminState.bulk.activeTab === 'file');
+  if (directPanel) directPanel.style.display = adminState.bulk.activeTab === 'direct' ? 'block' : 'none';
+  if (filePanel) filePanel.style.display = adminState.bulk.activeTab === 'file' ? 'block' : 'none';
+}
+
 function updateBulkTargetStoreBadge() {
   const selectEl = document.getElementById('bulk-client-id');
   const badgeEl = document.getElementById('bulk-target-store-badge');
   const submitBtn = document.getElementById('submit-bulk-btn');
   if (!selectEl || !badgeEl) return;
 
+  const rows = adminState.bulk.rows || [];
+  const totalPhotos = rows.reduce((acc, r) => acc + ensureBulkRowImages(r).length, 0);
   const client = adminState.clients.find((c) => String(c.id) === String(selectEl.value));
+
   if (client) {
-    badgeEl.textContent = `🏪 Tienda destino exclusiva: ${client.nombre} (${client.moneda_simbolo || '$'})`;
+    badgeEl.textContent = `🏪 Tienda destino: ${client.nombre} (${client.moneda_simbolo || '$'}) — ${rows.length} producto(s), ${totalPhotos} foto(s)`;
     if (submitBtn) {
       submitBtn.textContent =
-        adminState.bulk.rows.length > 0
-          ? `🚀 Importar ${adminState.bulk.rows.length} Producto(s) a ${client.nombre}`
-          : `🚀 Importar Productos a ${client.nombre}`;
+        rows.length > 0
+          ? `🚀 Guardar ${rows.length} Producto${rows.length === 1 ? '' : 's'} en ${client.nombre}`
+          : `🚀 Guardar Productos en ${client.nombre}`;
     }
   } else {
     badgeEl.textContent = '';
   }
+}
+
+function addEmptyBulkRow(scrollIntoView = true) {
+  const batchDefaults = readBulkBatchDefaults();
+  const initialOverrides = {};
+  if (batchDefaults.codigo) initialOverrides.codigo = batchDefaults.codigo;
+  if (batchDefaults.categoria) initialOverrides.categoria = batchDefaults.categoria;
+  if (batchDefaults.precio !== null) initialOverrides.precio = batchDefaults.precio;
+  if (batchDefaults.precio_mayor !== null) initialOverrides.precio_mayor = batchDefaults.precio_mayor;
+  if (batchDefaults.modalidad_mayor) initialOverrides.modalidad_mayor = batchDefaults.modalidad_mayor;
+  if (batchDefaults.condicion_set) initialOverrides.minimo_mayor = batchDefaults.minimo_mayor;
+  if (batchDefaults.inventario !== null) initialOverrides.inventario = batchDefaults.inventario;
+  if (batchDefaults.mostrar_stock !== null) initialOverrides.mostrar_stock = batchDefaults.mostrar_stock;
+  if (batchDefaults.descripcion) initialOverrides.descripcion = batchDefaults.descripcion;
+
+  adminState.bulk.rows.push(createEmptyBulkRow(initialOverrides));
+  renderBulkPreviewTable();
+
+  if (scrollIntoView) {
+    const listEl = document.getElementById('bulk-preview-list');
+    if (listEl) {
+      listEl.scrollTop = listEl.scrollHeight;
+    }
+  }
+}
+
+function createBulkRowsFromPhotos(fileList) {
+  const validFiles = filterValidBulkImageFiles(fileList);
+  if (validFiles.length === 0) return;
+
+  if (adminState.bulk.rows.length === 1 && isBulkRowCompletelyEmpty(adminState.bulk.rows[0])) {
+    revokeBulkRowPreviewUrls(adminState.bulk.rows[0]);
+    adminState.bulk.rows = [];
+  }
+
+  const batchDefaults = readBulkBatchDefaults();
+  const startIndex = adminState.bulk.rows.length;
+
+  validFiles.forEach((file, idx) => {
+    const cleanName = cleanFilenameToProductName(file.name) || `Producto ${startIndex + idx + 1}`;
+    const imgEntry = buildLocalImageEntry(file);
+    const row = createEmptyBulkRow({
+      codigo: batchDefaults.codigo || '',
+      nombre: cleanName,
+      categoria: batchDefaults.categoria || 'General',
+      precio: batchDefaults.precio !== null ? batchDefaults.precio : 0,
+      precio_mayor: batchDefaults.precio_mayor !== null ? batchDefaults.precio_mayor : null,
+      modalidad_mayor: batchDefaults.modalidad_mayor || 'docena',
+      minimo_mayor: batchDefaults.condicion_set ? batchDefaults.minimo_mayor : null,
+      inventario: batchDefaults.inventario !== null ? batchDefaults.inventario : 10,
+      mostrar_stock: batchDefaults.mostrar_stock !== null ? batchDefaults.mostrar_stock : false,
+      descripcion: batchDefaults.descripcion || '',
+      images: [imgEntry]
+    });
+    adminState.bulk.rows.push(row);
+  });
+
+  renderBulkPreviewTable();
+  showToast(`Se agregaron ${validFiles.length} producto(s) con sus fotos. Puedes añadir más fotos a cualquiera de ellos.`);
+}
+
+function addFilesToBulkRow(rowIndex, fileList) {
+  const row = adminState.bulk.rows[rowIndex];
+  if (!row) return;
+  const validFiles = filterValidBulkImageFiles(fileList);
+  if (validFiles.length === 0) return;
+
+  const imgs = ensureBulkRowImages(row);
+  validFiles.forEach((file) => {
+    imgs.push(buildLocalImageEntry(file));
+  });
+  row.imagen_url = imgs[0] ? imgs[0].url || '' : '';
+
+  renderBulkPreviewTable();
+  showToast(
+    `${validFiles.length} ${validFiles.length === 1 ? 'foto agregada' : 'fotos agregadas'} al producto #${rowIndex + 1} (total: ${imgs.length}).`
+  );
+}
+
+function readBulkBatchDefaults() {
+  const codigo = (document.getElementById('bulk-batch-codigo')?.value || '').trim();
+  const categoria = (document.getElementById('bulk-batch-categoria')?.value || '').trim();
+  const rawPrecio = (document.getElementById('bulk-batch-precio')?.value || '').trim();
+  const rawMayor = (document.getElementById('bulk-batch-precio-mayor')?.value || '').trim();
+  const modalidad = document.getElementById('bulk-batch-modalidad')?.value || '';
+  const condicion = document.getElementById('bulk-batch-condicion')?.value || '';
+  const rawInv = (document.getElementById('bulk-batch-inventario')?.value || '').trim();
+  const rawShowStock = document.getElementById('bulk-batch-mostrar-stock')?.value || '';
+  const descripcion = (document.getElementById('bulk-batch-descripcion')?.value || '').trim();
+
+  const precio = rawPrecio !== '' && !isNaN(Number(rawPrecio)) && Number(rawPrecio) >= 0 ? Number(rawPrecio) : null;
+  const precio_mayor = rawMayor !== '' && !isNaN(Number(rawMayor)) && Number(rawMayor) > 0 ? Number(rawMayor) : null;
+  const inventario = rawInv !== '' && !isNaN(Number(rawInv)) && Number(rawInv) >= 0 ? Math.floor(Number(rawInv)) : null;
+  const mostrar_stock = rawShowStock === 'true' ? true : rawShowStock === 'false' ? false : null;
+
+  let condicion_set = false;
+  let minimo_mayor = null;
+  if (condicion === 'docena') {
+    condicion_set = true;
+    minimo_mayor = null;
+  } else if (condicion && !isNaN(Number(condicion)) && Number(condicion) >= 1) {
+    condicion_set = true;
+    minimo_mayor = Math.floor(Number(condicion));
+  }
+
+  return {
+    codigo,
+    categoria,
+    precio,
+    precio_mayor,
+    modalidad_mayor: modalidad || '',
+    condicion_set,
+    minimo_mayor,
+    inventario,
+    mostrar_stock,
+    descripcion
+  };
+}
+
+function clearBulkBatchInputs() {
+  [
+    'bulk-batch-codigo',
+    'bulk-batch-categoria',
+    'bulk-batch-precio',
+    'bulk-batch-precio-mayor',
+    'bulk-batch-modalidad',
+    'bulk-batch-condicion',
+    'bulk-batch-inventario',
+    'bulk-batch-mostrar-stock',
+    'bulk-batch-descripcion'
+  ].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+}
+
+function applyBulkBatchDefaults(onlyEmpty = false) {
+  const rows = adminState.bulk.rows || [];
+  if (rows.length === 0) {
+    showToast('Agrega al menos un producto primero.', 'error');
+    return;
+  }
+
+  const d = readBulkBatchDefaults();
+  const hasAny =
+    Boolean(d.codigo) ||
+    Boolean(d.categoria) ||
+    d.precio !== null ||
+    d.precio_mayor !== null ||
+    Boolean(d.modalidad_mayor) ||
+    d.condicion_set ||
+    d.inventario !== null ||
+    d.mostrar_stock !== null ||
+    Boolean(d.descripcion);
+
+  if (!hasAny) {
+    showToast('Completa al menos un campo en la barra de valores en lote para aplicarlo.', 'error');
+    return;
+  }
+
+  rows.forEach((row) => {
+    if (d.codigo && (!onlyEmpty || !String(row.codigo || '').trim())) {
+      row.codigo = d.codigo;
+    }
+    if (d.categoria && (!onlyEmpty || !String(row.categoria || '').trim() || row.categoria === 'General')) {
+      row.categoria = d.categoria;
+    }
+    if (d.precio !== null && (!onlyEmpty || !row.precio || Number(row.precio) === 0)) {
+      row.precio = d.precio;
+    }
+    if (d.precio_mayor !== null && (!onlyEmpty || !row.precio_mayor)) {
+      row.precio_mayor = d.precio_mayor;
+    }
+    if (d.modalidad_mayor && (!onlyEmpty || !row.modalidad_mayor)) {
+      row.modalidad_mayor = d.modalidad_mayor;
+    }
+    if (d.condicion_set && (!onlyEmpty || row.minimo_mayor === null)) {
+      row.minimo_mayor = d.minimo_mayor;
+    }
+    if (d.inventario !== null && (!onlyEmpty || row.inventario === null || row.inventario === undefined || row.inventario === '')) {
+      row.inventario = d.inventario;
+    }
+    if (d.mostrar_stock !== null) {
+      row.mostrar_stock = d.mostrar_stock;
+    }
+    if (d.descripcion && (!onlyEmpty || !String(row.descripcion || '').trim())) {
+      row.descripcion = d.descripcion;
+    }
+  });
+
+  renderBulkPreviewTable();
+  showToast(
+    onlyEmpty
+      ? `Valores aplicados a los campos vacíos en ${rows.length} producto(s).`
+      : `Valores comunes aplicados a todos los ${rows.length} producto(s).`
+  );
 }
 
 function setupBulkUploadListeners() {
@@ -2779,19 +3180,33 @@ function setupBulkUploadListeners() {
       openBulkUploadModal(selectedClient);
     });
   }
+
   const clientSelect = document.getElementById('bulk-client-id');
   const folderSelect = document.getElementById('bulk-storage-folder');
   const fileInput = document.getElementById('bulk-file-input');
+  const multiPhotosInput = document.getElementById('bulk-multi-photos-input');
+  const rowPhotosInput = document.getElementById('bulk-row-photos-input');
+  const dropzone = document.getElementById('bulk-multi-dropzone');
+  const btnPhotosPerProduct = document.getElementById('btn-bulk-photos-per-product');
+  const btnTabDirect = document.getElementById('btn-bulk-tab-direct');
+  const btnTabFile = document.getElementById('btn-bulk-tab-file');
   const btnXlsxTpl = document.getElementById('btn-download-xlsx-template');
   const btnCsvTpl = document.getElementById('btn-download-csv-template');
   const btnFolderXlsx = document.getElementById('btn-download-folder-xlsx');
   const btnLoadFolderRows = document.getElementById('btn-load-folder-rows');
   const btnAddRow = document.getElementById('btn-add-bulk-row');
+  const btnAddRowTop = document.getElementById('btn-add-bulk-row-top');
+  const btnAddRowBottom = document.getElementById('btn-add-bulk-row-bottom');
   const btnClearRows = document.getElementById('btn-clear-bulk-rows');
+  const btnApplyBatchAll = document.getElementById('btn-apply-batch-all');
+  const btnApplyBatchEmpty = document.getElementById('btn-apply-batch-empty');
   const submitBtn = document.getElementById('submit-bulk-btn');
 
   if (closeBtn) closeBtn.addEventListener('click', closeBulkUploadModal);
   if (cancelBtn) cancelBtn.addEventListener('click', closeBulkUploadModal);
+
+  if (btnTabDirect) btnTabDirect.addEventListener('click', () => switchBulkModalTab('direct'));
+  if (btnTabFile) btnTabFile.addEventListener('click', () => switchBulkModalTab('file'));
 
   if (clientSelect) {
     clientSelect.addEventListener('change', () => {
@@ -2801,6 +3216,50 @@ function setupBulkUploadListeners() {
         folderSelect.value = matchedFolder;
       }
       updateBulkTargetStoreBadge();
+    });
+  }
+
+  if (btnPhotosPerProduct && multiPhotosInput) {
+    btnPhotosPerProduct.addEventListener('click', () => {
+      multiPhotosInput.value = '';
+      multiPhotosInput.click();
+    });
+  }
+
+  if (multiPhotosInput) {
+    multiPhotosInput.addEventListener('change', (e) => {
+      if (e.target.files && e.target.files.length > 0) {
+        createBulkRowsFromPhotos(e.target.files);
+      }
+      multiPhotosInput.value = '';
+    });
+  }
+
+  if (rowPhotosInput) {
+    rowPhotosInput.addEventListener('change', (e) => {
+      const targetIdx = adminState.bulk.uploadingRowIndex;
+      if (targetIdx !== null && e.target.files && e.target.files.length > 0) {
+        addFilesToBulkRow(targetIdx, e.target.files);
+      }
+      rowPhotosInput.value = '';
+      adminState.bulk.uploadingRowIndex = null;
+    });
+  }
+
+  if (dropzone) {
+    dropzone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropzone.classList.add('drag-over');
+    });
+    dropzone.addEventListener('dragleave', () => {
+      dropzone.classList.remove('drag-over');
+    });
+    dropzone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropzone.classList.remove('drag-over');
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        createBulkRowsFromPhotos(e.dataTransfer.files);
+      }
     });
   }
 
@@ -2831,30 +3290,22 @@ function setupBulkUploadListeners() {
     btnLoadFolderRows.addEventListener('click', loadFolderImagesAsBulkRows);
   }
 
-  if (btnAddRow) {
-    btnAddRow.addEventListener('click', () => {
-      adminState.bulk.rows.push({
-        codigo: '',
-        nombre: '',
-        categoria: 'General',
-        precio: 0,
-        precio_mayor: null,
-        modalidad_mayor: 'docena',
-        minimo_mayor: null,
-        inventario: 10,
-        descripcion: '',
-        imagen_url: ''
-      });
-      renderBulkPreviewTable();
-    });
-  }
+  if (btnAddRow) btnAddRow.addEventListener('click', () => addEmptyBulkRow(true));
+  if (btnAddRowTop) btnAddRowTop.addEventListener('click', () => addEmptyBulkRow(true));
+  if (btnAddRowBottom) btnAddRowBottom.addEventListener('click', () => addEmptyBulkRow(true));
+
+  if (btnApplyBatchAll) btnApplyBatchAll.addEventListener('click', () => applyBulkBatchDefaults(false));
+  if (btnApplyBatchEmpty) btnApplyBatchEmpty.addEventListener('click', () => applyBulkBatchDefaults(true));
 
   if (btnClearRows) {
     btnClearRows.addEventListener('click', () => {
+      revokeAllBulkPreviewUrls();
       adminState.bulk.rows = [];
       if (fileInput) fileInput.value = '';
       const statusEl = document.getElementById('bulk-file-status');
       if (statusEl) statusEl.textContent = 'Lista limpiada.';
+      const progressEl = document.getElementById('bulk-upload-progress');
+      if (progressEl) progressEl.textContent = '';
       renderBulkPreviewTable();
     });
   }
@@ -2885,6 +3336,7 @@ async function openBulkUploadModal(preselectedClientId = null) {
   const folderSelect = document.getElementById('bulk-storage-folder');
   const fileInput = document.getElementById('bulk-file-input');
   const statusEl = document.getElementById('bulk-file-status');
+  const progressEl = document.getElementById('bulk-upload-progress');
 
   const targetClientId =
     preselectedClientId !== null && preselectedClientId !== undefined
@@ -2906,7 +3358,7 @@ async function openBulkUploadModal(preselectedClientId = null) {
   const matchedFolder = findMatchingStorageFolderForClient(selectedClient);
 
   if (folderSelect) {
-    let folderOpts = '<option value="">-- Sin carpeta específica --</option>';
+    let folderOpts = '<option value="">-- Automática (subidas) --</option>';
     (adminState.storage.rootFolders || []).forEach((rf) => {
       folderOpts += `<option value="${escapeHtml(rf.path)}" ${rf.path === matchedFolder ? 'selected' : ''}>📁 ${escapeHtml(rf.name)}</option>`;
     });
@@ -2915,9 +3367,16 @@ async function openBulkUploadModal(preselectedClientId = null) {
 
   if (fileInput) fileInput.value = '';
   if (statusEl) statusEl.textContent = 'Ningún archivo cargado aún.';
+  if (progressEl) progressEl.textContent = '';
 
-  adminState.bulk.rows = [];
+  revokeAllBulkPreviewUrls();
+  clearBulkBatchInputs();
+  switchBulkModalTab('direct');
+
+  // Iniciar con 1 producto listo para llenar (si el usuario arrastra fotos o carga Excel, se reemplaza automáticamente)
+  adminState.bulk.rows = [createEmptyBulkRow()];
   adminState.bulk.pickingRowIndex = null;
+  adminState.bulk.uploadingRowIndex = null;
   renderBulkPreviewTable();
   updateBulkTargetStoreBadge();
 
@@ -2925,6 +3384,7 @@ async function openBulkUploadModal(preselectedClientId = null) {
 }
 
 function closeBulkUploadModal() {
+  revokeAllBulkPreviewUrls();
   if (bulkUploadModal) {
     bulkUploadModal.classList.remove('active');
   }
@@ -2962,12 +3422,13 @@ async function handleBulkFileChange(e) {
       return;
     }
 
-    adminState.bulk.rows = result.data || [];
+    revokeAllBulkPreviewUrls();
+    adminState.bulk.rows = (result.data || []).map((r) => normalizeBulkRow(r));
     if (statusEl) {
       statusEl.textContent = `✅ "${file.name}" cargado (${adminState.bulk.rows.length} fila${adminState.bulk.rows.length === 1 ? '' : 's'})`;
     }
     renderBulkPreviewTable();
-    showToast(`Se cargaron ${adminState.bulk.rows.length} productos en la vista previa.`);
+    showToast(`Se cargaron ${adminState.bulk.rows.length} productos en la lista.`);
   } catch (err) {
     showToast('Error de red al procesar el archivo.', 'error');
     if (statusEl) statusEl.textContent = '⚠️ Error de conexión.';
@@ -3003,30 +3464,29 @@ async function loadFolderImagesAsBulkRows() {
       return;
     }
 
-    adminState.bulk.rows = files.map((f, idx) => {
-      const cleanName = f.name
-        .replace(/\.[^/.]+$/, '')
-        .replace(/[_-]+/g, ' ')
-        .trim();
-      return {
+    revokeAllBulkPreviewUrls();
+    adminState.bulk.rows = files.map((f, idx) =>
+      normalizeBulkRow({
         codigo: '',
-        nombre: cleanName || `Producto ${idx + 1}`,
+        nombre: cleanFilenameToProductName(f.name) || `Producto ${idx + 1}`,
         categoria: 'General',
         precio: 0,
         precio_mayor: null,
         modalidad_mayor: 'docena',
         minimo_mayor: null,
         inventario: 10,
+        mostrar_stock: false,
         descripcion: '',
-        imagen_url: f.url
-      };
-    });
+        imagen_url: f.url,
+        imagenes: [f.url]
+      })
+    );
 
     if (statusEl) {
       statusEl.textContent = `✅ ${files.length} foto(s) cargadas desde la carpeta "${folder}".`;
     }
     renderBulkPreviewTable();
-    showToast(`Se cargaron ${files.length} fotos de "${folder}". Completa nombres y precios para importar.`);
+    showToast(`Se cargaron ${files.length} fotos de "${folder}". Completa nombres y precios para guardar.`);
   } catch (err) {
     showToast('Error al cargar imágenes de la carpeta.', 'error');
   }
@@ -3034,169 +3494,371 @@ async function loadFolderImagesAsBulkRows() {
 
 function renderBulkPreviewTable() {
   const container = document.getElementById('bulk-preview-container');
-  const tbody = document.getElementById('bulk-preview-tbody');
+  const batchBar = document.getElementById('bulk-batch-defaults-bar');
+  const listEl = document.getElementById('bulk-preview-list');
   const summaryEl = document.getElementById('bulk-preview-summary');
   const submitBtn = document.getElementById('submit-bulk-btn');
   const rows = adminState.bulk.rows || [];
 
-  if (!container || !tbody) return;
+  if (!container || !listEl) return;
 
   if (rows.length === 0) {
     container.style.display = 'none';
-    tbody.innerHTML = '';
+    if (batchBar) batchBar.style.display = 'none';
+    listEl.innerHTML = '';
     if (submitBtn) submitBtn.disabled = true;
     updateBulkTargetStoreBadge();
     return;
   }
 
   container.style.display = 'block';
+  if (batchBar) batchBar.style.display = 'block';
+
+  const totalPhotos = rows.reduce((acc, r) => acc + ensureBulkRowImages(r).length, 0);
   if (summaryEl) {
-    summaryEl.textContent = `3. Previsualización y Edición Rápida (${rows.length} producto${rows.length === 1 ? '' : 's'})`;
+    summaryEl.textContent = `Productos en este lote: ${rows.length} (${totalPhotos} ${totalPhotos === 1 ? 'foto' : 'fotos'} en total)`;
   }
   if (submitBtn) submitBtn.disabled = false;
   updateBulkTargetStoreBadge();
 
-  tbody.innerHTML = rows
+  listEl.innerHTML = rows
     .map((r, idx) => {
-      const thumbUrl = r.imagen_url || 'https://placehold.co/80x80/e2e8f0/475569?text=IMG';
+      const imgs = ensureBulkRowImages(r);
       const mayorVal = r.precio_mayor !== null && r.precio_mayor !== undefined && r.precio_mayor !== '' ? r.precio_mayor : '';
       const prefixVal = r.modalidad_mayor === 'docena' ? 'docena' : 'unidades';
       const hasMin = Number(r.minimo_mayor) >= 1;
       const minQty = hasMin ? Math.floor(Number(r.minimo_mayor)) : null;
       const isPresetMin = hasMin && ['3', '6', '12'].includes(String(minQty));
       const selectModeVal = !hasMin ? 'docena' : isPresetMin ? String(minQty) : 'custom';
+
+      const photoThumbsHtml =
+        imgs.length > 0
+          ? `<div class="bulk-photo-strip">
+              ${imgs
+                .map((img, imgIdx) => {
+                  const src = img.previewUrl || img.url || '';
+                  const isCover = imgIdx === 0;
+                  return `
+                    <div class="bulk-photo-thumb ${isCover ? 'is-cover' : ''}" title="${escapeHtml(img.name || `Foto ${imgIdx + 1}`)}">
+                      <img
+                        src="${escapeHtml(src)}"
+                        alt="Foto ${imgIdx + 1}"
+                        onerror="this.src='https://placehold.co/80x80/e2e8f0/475569?text=IMG';"
+                      />
+                      <span class="bulk-photo-badge">${isCover ? '⭐ #1' : `#${imgIdx + 1}`}</span>
+                      <div class="bulk-photo-actions">
+                        ${
+                          !isCover
+                            ? `<button type="button" class="bulk-photo-btn" style="background: rgba(79,70,229,0.9); color: #fff;" onclick="setBulkRowCoverImage(${idx}, ${imgIdx})" title="Usar como portada (#1)">⭐</button>`
+                            : ''
+                        }
+                        <button type="button" class="bulk-photo-btn" style="background: rgba(239,68,68,0.92); color: #fff;" onclick="removeBulkRowImage(${idx}, ${imgIdx})" title="Quitar foto">✕</button>
+                      </div>
+                    </div>
+                  `;
+                })
+                .join('')}
+            </div>`
+          : `<div style="text-align: center; padding: 0.75rem 0.4rem; color: var(--text-muted); font-size: 0.74rem; line-height: 1.35;">
+              <div style="font-size: 1.35rem; margin-bottom: 0.2rem;">🖼️</div>
+              <div>Arrastra 1 o más fotos aquí o usa los botones de abajo</div>
+            </div>`;
+
       return `
-        <tr>
-          <td style="font-weight: 700; color: var(--text-muted);">${idx + 1}</td>
-          <td>
-            <div style="display: flex; align-items: center; gap: 0.35rem;">
-              <img
-                src="${escapeHtml(thumbUrl)}"
-                alt="Thumb"
-                style="width: 38px; height: 38px; object-fit: cover; border-radius: var(--radius-sm); border: 1px solid var(--border-light); background: #fff;"
-                onerror="this.src='https://placehold.co/80x80/e2e8f0/475569?text=IMG';"
-              />
-              <button type="button" class="btn btn-secondary btn-sm" style="padding: 0.25rem 0.45rem; font-size: 0.75rem;" onclick="pickBulkRowImage(${idx})" title="Elegir imagen desde Storage">
-                🗂️
+        <div
+          class="bulk-product-card"
+          id="bulk-product-card-${idx}"
+          ondragover="handleBulkCardDragOver(event, ${idx})"
+          ondragleave="handleBulkCardDragLeave(event, ${idx})"
+          ondrop="handleBulkCardDrop(event, ${idx})"
+        >
+          <div class="bulk-product-card-header">
+            <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+              <span class="badge" style="background: var(--primary); color: #fff; font-size: 0.75rem; font-weight: 800;">
+                Producto #${idx + 1}
+              </span>
+              <span style="font-size: 0.76rem; color: var(--text-muted); font-weight: 600;">
+                ${imgs.length === 0 ? 'Sin fotos aún' : `${imgs.length} ${imgs.length === 1 ? 'foto' : 'fotos'} (la #1 será la portada)`}
+              </span>
+            </div>
+
+            <div style="display: flex; align-items: center; gap: 0.4rem;">
+              <button type="button" class="btn btn-secondary btn-sm" style="font-size: 0.72rem; padding: 0.2rem 0.55rem;" onclick="duplicateBulkRow(${idx})" title="Duplicar los datos de este producto">
+                📋 Duplicar
+              </button>
+              <button type="button" class="btn btn-outline btn-sm" style="color: #ef4444; font-size: 0.72rem; padding: 0.2rem 0.55rem;" onclick="removeBulkRow(${idx})" title="Eliminar este producto del lote">
+                ✕ Quitar
               </button>
             </div>
-          </td>
-          <td>
-            <input
-              type="text"
-              class="form-control"
-              style="padding: 0.3rem 0.5rem; font-size: 0.8125rem; font-family: monospace;"
-              value="${escapeHtml(r.codigo || '')}"
-              placeholder="Ej: PERF-58"
-              oninput="updateBulkRowField(${idx}, 'codigo', this.value)"
-            />
-          </td>
-          <td>
-            <input
-              type="text"
-              class="form-control"
-              style="padding: 0.3rem 0.5rem; font-size: 0.8125rem;"
-              value="${escapeHtml(r.nombre)}"
-              placeholder="Nombre del producto *"
-              oninput="updateBulkRowField(${idx}, 'nombre', this.value)"
-            />
-          </td>
-          <td>
-            <input
-              type="text"
-              class="form-control"
-              list="category-options"
-              style="padding: 0.3rem 0.5rem; font-size: 0.8125rem;"
-              value="${escapeHtml(r.categoria || 'General')}"
-              placeholder="Categoría"
-              oninput="updateBulkRowField(${idx}, 'categoria', this.value)"
-            />
-          </td>
-          <td>
-            <input
-              type="number"
-              step="0.01"
-              min="0"
-              class="form-control"
-              style="padding: 0.3rem 0.5rem; font-size: 0.8125rem;"
-              value="${r.precio !== undefined && r.precio !== null ? r.precio : 0}"
-              oninput="updateBulkRowField(${idx}, 'precio', this.value)"
-            />
-          </td>
-          <td>
-            <div style="display: flex; gap: 0.25rem; align-items: center;">
-              <select
-                class="form-select"
-                style="padding: 0.3rem 1.1rem 0.3rem 0.3rem; font-size: 0.72rem; font-weight: 700; width: 82px;"
-                title="Etiqueta: Al mayor o Docena"
-                onchange="updateBulkRowField(${idx}, 'modalidad_mayor', this.value)"
-              >
-                <option value="unidades" ${prefixVal === 'unidades' ? 'selected' : ''}>Al mayor</option>
-                <option value="docena" ${prefixVal === 'docena' ? 'selected' : ''}>Docena</option>
-              </select>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                class="form-control"
-                style="padding: 0.3rem 0.35rem; font-size: 0.8125rem; width: 70px;"
-                value="${mayorVal}"
-                placeholder="Precio"
-                oninput="updateBulkRowField(${idx}, 'precio_mayor', this.value)"
-              />
-              <select
-                class="form-select"
-                style="padding: 0.3rem 1.1rem 0.3rem 0.3rem; font-size: 0.72rem; min-width: 92px;"
-                onchange="updateBulkRowWholesaleType(${idx}, this.value)"
-              >
-                <option value="6" ${selectModeVal === '6' ? 'selected' : ''}>≥ 6 unid.</option>
-                <option value="3" ${selectModeVal === '3' ? 'selected' : ''}>≥ 3 unid.</option>
-                <option value="12" ${selectModeVal === '12' ? 'selected' : ''}>≥ 12 unid.</option>
-                <option value="docena" ${selectModeVal === 'docena' ? 'selected' : ''}>(docena)</option>
-                <option value="custom" ${selectModeVal === 'custom' ? 'selected' : ''}>≥ X unid.</option>
-              </select>
-              <input
-                type="number"
-                step="1"
-                min="1"
-                class="form-control"
-                style="display: ${selectModeVal === 'custom' ? 'block' : 'none'}; width: 48px; padding: 0.3rem 0.25rem; font-size: 0.74rem; text-align: center;"
-                value="${minQty || 3}"
-                title="Cantidad mínima de unidades"
-                oninput="updateBulkRowField(${idx}, 'minimo_mayor', this.value)"
-              />
+          </div>
+
+          <div class="bulk-product-card-body">
+            <!-- Galería Multi-Foto del Producto -->
+            <div class="bulk-photos-panel">
+              ${photoThumbsHtml}
+              <div style="display: flex; gap: 0.35rem; flex-wrap: wrap; margin-top: 0.15rem;">
+                <button type="button" class="btn btn-primary btn-sm" style="flex: 1; font-size: 0.72rem; padding: 0.3rem 0.45rem; white-space: nowrap;" onclick="triggerBulkRowFilePicker(${idx})" title="Subir una o varias fotos desde tu PC o celular para este producto">
+                  📤 + Fotos PC
+                </button>
+                <button type="button" class="btn btn-secondary btn-sm" style="flex: 1; font-size: 0.72rem; padding: 0.3rem 0.45rem; white-space: nowrap;" onclick="pickBulkRowImage(${idx})" title="Seleccionar una o varias fotos desde Supabase Storage">
+                  🗂️ + Storage
+                </button>
+                <button type="button" class="btn btn-secondary btn-sm" style="font-size: 0.72rem; padding: 0.3rem 0.45rem;" onclick="addBulkRowImageUrl(${idx})" title="Pegar URL de imagen externa">
+                  🔗
+                </button>
+              </div>
             </div>
-          </td>
-          <td>
-            <input
-              type="number"
-              step="1"
-              min="0"
-              class="form-control"
-              style="padding: 0.3rem 0.5rem; font-size: 0.8125rem;"
-              value="${r.inventario !== undefined && r.inventario !== null ? r.inventario : 10}"
-              oninput="updateBulkRowField(${idx}, 'inventario', this.value)"
-            />
-          </td>
-          <td>
-            <input
-              type="text"
-              class="form-control"
-              style="padding: 0.3rem 0.5rem; font-size: 0.8125rem;"
-              value="${escapeHtml(r.descripcion || '')}"
-              placeholder="Opcional..."
-              oninput="updateBulkRowField(${idx}, 'descripcion', this.value)"
-            />
-          </td>
-          <td style="text-align: center;">
-            <button type="button" class="btn btn-outline btn-sm" style="color: #ef4444; padding: 0.2rem 0.45rem;" onclick="removeBulkRow(${idx})" title="Quitar esta fila">
-              ✕
-            </button>
-          </td>
-        </tr>
+
+            <!-- Campos del Producto -->
+            <div class="bulk-fields-grid">
+              <div style="grid-column: span 3;">
+                <label class="bulk-field-label">Código / Grupo</label>
+                <input
+                  type="text"
+                  class="form-control"
+                  style="padding: 0.35rem 0.55rem; font-size: 0.8125rem; font-family: monospace;"
+                  value="${escapeHtml(r.codigo || '')}"
+                  placeholder="Ej: 8820"
+                  oninput="updateBulkRowField(${idx}, 'codigo', this.value)"
+                />
+              </div>
+
+              <div style="grid-column: span 6;">
+                <label class="bulk-field-label">Nombre del Producto *</label>
+                <input
+                  type="text"
+                  class="form-control"
+                  style="padding: 0.35rem 0.55rem; font-size: 0.8125rem; font-weight: 600;"
+                  value="${escapeHtml(r.nombre || '')}"
+                  placeholder="Ej: Perforador de Flor 2 Pulgadas"
+                  oninput="updateBulkRowField(${idx}, 'nombre', this.value)"
+                />
+              </div>
+
+              <div style="grid-column: span 3;">
+                <label class="bulk-field-label">Categoría</label>
+                <input
+                  type="text"
+                  class="form-control"
+                  list="category-options"
+                  style="padding: 0.35rem 0.55rem; font-size: 0.8125rem;"
+                  value="${escapeHtml(r.categoria || 'General')}"
+                  placeholder="Categoría"
+                  oninput="updateBulkRowField(${idx}, 'categoria', this.value)"
+                />
+              </div>
+
+              <div style="grid-column: span 3;">
+                <label class="bulk-field-label">Precio Detal *</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  class="form-control"
+                  style="padding: 0.35rem 0.55rem; font-size: 0.8125rem;"
+                  value="${r.precio !== undefined && r.precio !== null ? r.precio : 0}"
+                  oninput="updateBulkRowField(${idx}, 'precio', this.value)"
+                />
+              </div>
+
+              <div style="grid-column: span 6;">
+                <label class="bulk-field-label">Precio al Mayor y Condición (Opcional)</label>
+                <div style="display: flex; gap: 0.3rem; align-items: center; flex-wrap: nowrap;">
+                  <select
+                    class="form-select"
+                    style="padding: 0.35rem 1.2rem 0.35rem 0.4rem; font-size: 0.74rem; font-weight: 700; width: 92px; flex-shrink: 0;"
+                    title="Etiqueta: Al mayor o Docena"
+                    onchange="updateBulkRowField(${idx}, 'modalidad_mayor', this.value)"
+                  >
+                    <option value="unidades" ${prefixVal === 'unidades' ? 'selected' : ''}>Al mayor</option>
+                    <option value="docena" ${prefixVal === 'docena' ? 'selected' : ''}>Docena</option>
+                  </select>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    class="form-control"
+                    style="padding: 0.35rem 0.45rem; font-size: 0.8125rem; width: 82px; flex-shrink: 0;"
+                    value="${mayorVal}"
+                    placeholder="Precio"
+                    oninput="updateBulkRowField(${idx}, 'precio_mayor', this.value)"
+                  />
+                  <select
+                    class="form-select"
+                    style="padding: 0.35rem 1.2rem 0.35rem 0.4rem; font-size: 0.74rem; flex: 1; min-width: 96px;"
+                    onchange="updateBulkRowWholesaleType(${idx}, this.value)"
+                  >
+                    <option value="6" ${selectModeVal === '6' ? 'selected' : ''}>≥ 6 unid.</option>
+                    <option value="3" ${selectModeVal === '3' ? 'selected' : ''}>≥ 3 unid.</option>
+                    <option value="12" ${selectModeVal === '12' ? 'selected' : ''}>≥ 12 unid.</option>
+                    <option value="docena" ${selectModeVal === 'docena' ? 'selected' : ''}>(docena)</option>
+                    <option value="custom" ${selectModeVal === 'custom' ? 'selected' : ''}>≥ X unid.</option>
+                  </select>
+                  <input
+                    type="number"
+                    step="1"
+                    min="1"
+                    class="form-control"
+                    style="display: ${selectModeVal === 'custom' ? 'block' : 'none'}; width: 52px; padding: 0.35rem 0.3rem; font-size: 0.76rem; text-align: center; flex-shrink: 0;"
+                    value="${minQty || 3}"
+                    title="Cantidad mínima de unidades"
+                    oninput="updateBulkRowField(${idx}, 'minimo_mayor', this.value)"
+                  />
+                </div>
+              </div>
+
+              <div style="grid-column: span 3;">
+                <label class="bulk-field-label">Stock / Inventario</label>
+                <div style="display: flex; align-items: center; gap: 0.4rem;">
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    class="form-control"
+                    style="padding: 0.35rem 0.5rem; font-size: 0.8125rem; width: 82px;"
+                    value="${r.inventario !== undefined && r.inventario !== null ? r.inventario : 10}"
+                    oninput="updateBulkRowField(${idx}, 'inventario', this.value)"
+                  />
+                  <label style="display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.72rem; color: var(--text-muted); cursor: pointer; white-space: nowrap;" title="Mostrar cantidad de stock al cliente público">
+                    <input
+                      type="checkbox"
+                      ${r.mostrar_stock ? 'checked' : ''}
+                      onchange="updateBulkRowField(${idx}, 'mostrar_stock', this.checked)"
+                    />
+                    Visible
+                  </label>
+                </div>
+              </div>
+
+              <div style="grid-column: span 12;">
+                <label class="bulk-field-label">Descripción (Opcional)</label>
+                <input
+                  type="text"
+                  class="form-control"
+                  style="padding: 0.35rem 0.55rem; font-size: 0.8125rem;"
+                  value="${escapeHtml(r.descripcion || '')}"
+                  placeholder="Detalles, medidas, material..."
+                  oninput="updateBulkRowField(${idx}, 'descripcion', this.value)"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
       `;
     })
     .join('');
+}
+
+function handleBulkCardDragOver(event, rowIndex) {
+  event.preventDefault();
+  const card = document.getElementById(`bulk-product-card-${rowIndex}`);
+  if (card) card.classList.add('drag-over');
+}
+
+function handleBulkCardDragLeave(event, rowIndex) {
+  const card = document.getElementById(`bulk-product-card-${rowIndex}`);
+  if (card) card.classList.remove('drag-over');
+}
+
+function handleBulkCardDrop(event, rowIndex) {
+  event.preventDefault();
+  const card = document.getElementById(`bulk-product-card-${rowIndex}`);
+  if (card) card.classList.remove('drag-over');
+  if (event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files.length > 0) {
+    addFilesToBulkRow(rowIndex, event.dataTransfer.files);
+  }
+}
+
+function triggerBulkRowFilePicker(rowIndex) {
+  const input = document.getElementById('bulk-row-photos-input');
+  if (!input) return;
+  adminState.bulk.uploadingRowIndex = rowIndex;
+  input.value = '';
+  input.click();
+}
+
+function addBulkRowImageUrl(rowIndex) {
+  const row = adminState.bulk.rows[rowIndex];
+  if (!row) return;
+  const pasted = prompt(`Pega la URL de la imagen para el Producto #${rowIndex + 1}:`);
+  const cleanUrl = String(pasted || '').trim();
+  if (!cleanUrl) return;
+  const imgs = ensureBulkRowImages(row);
+  if (imgs.some((item) => item.url === cleanUrl)) {
+    showToast('Esa imagen ya está en este producto.', 'error');
+    return;
+  }
+  imgs.push({
+    id: `bulk_url_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    url: cleanUrl,
+    previewUrl: cleanUrl,
+    file: null,
+    name: cleanUrl.split('/').pop() || 'URL'
+  });
+  row.imagen_url = imgs[0] ? imgs[0].url || '' : '';
+  renderBulkPreviewTable();
+  showToast(`Imagen agregada al producto #${rowIndex + 1}.`);
+}
+
+function setBulkRowCoverImage(rowIndex, imgIndex) {
+  const row = adminState.bulk.rows[rowIndex];
+  if (!row) return;
+  const imgs = ensureBulkRowImages(row);
+  if (imgIndex <= 0 || imgIndex >= imgs.length) return;
+  const [selected] = imgs.splice(imgIndex, 1);
+  imgs.unshift(selected);
+  row.imagen_url = imgs[0] ? imgs[0].url || '' : '';
+  renderBulkPreviewTable();
+  showToast('Imagen marcada como portada principal (#1).');
+}
+
+function removeBulkRowImage(rowIndex, imgIndex) {
+  const row = adminState.bulk.rows[rowIndex];
+  if (!row) return;
+  const imgs = ensureBulkRowImages(row);
+  const removed = imgs[imgIndex];
+  if (removed && removed.file && removed.previewUrl && removed.previewUrl.startsWith('blob:')) {
+    try {
+      URL.revokeObjectURL(removed.previewUrl);
+    } catch (_) {}
+  }
+  imgs.splice(imgIndex, 1);
+  row.imagen_url = imgs[0] ? imgs[0].url || '' : '';
+  renderBulkPreviewTable();
+}
+
+function duplicateBulkRow(rowIndex) {
+  const src = adminState.bulk.rows[rowIndex];
+  if (!src) return;
+  const srcImgs = ensureBulkRowImages(src);
+  // Solo copiar imágenes que ya tienen URL remota (los archivos locales nuevos no se duplican para evitar subir dos veces el mismo archivo innecesariamente)
+  const clonedImages = srcImgs
+    .filter((img) => img.url && !img.file)
+    .map((img) => ({
+      id: `bulk_dup_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      url: img.url,
+      previewUrl: img.url,
+      file: null,
+      name: img.name
+    }));
+
+  const copy = createEmptyBulkRow({
+    codigo: src.codigo || '',
+    nombre: src.nombre ? `${src.nombre} (copia)` : '',
+    categoria: src.categoria || 'General',
+    precio: src.precio || 0,
+    precio_mayor: src.precio_mayor ?? null,
+    modalidad_mayor: src.modalidad_mayor || 'docena',
+    minimo_mayor: src.minimo_mayor ?? null,
+    inventario: src.inventario !== undefined ? src.inventario : 10,
+    mostrar_stock: Boolean(src.mostrar_stock),
+    descripcion: src.descripcion || '',
+    images: clonedImages
+  });
+
+  adminState.bulk.rows.splice(rowIndex + 1, 0, copy);
+  renderBulkPreviewTable();
+  showToast(`Producto #${rowIndex + 1} duplicado.`);
 }
 
 function updateBulkRowWholesaleType(rowIndex, modeValue) {
@@ -3227,12 +3889,16 @@ function updateBulkRowField(rowIndex, field, value) {
     row.minimo_mayor = value === '' || Number(value) < 1 ? 1 : Math.floor(Number(value));
   } else if (field === 'inventario') {
     row.inventario = value === '' ? 0 : Math.max(0, parseInt(value, 10) || 0);
+  } else if (field === 'mostrar_stock') {
+    row.mostrar_stock = Boolean(value);
   } else {
     row[field] = value;
   }
 }
 
 function removeBulkRow(rowIndex) {
+  const removed = adminState.bulk.rows[rowIndex];
+  revokeBulkRowPreviewUrls(removed);
   adminState.bulk.rows.splice(rowIndex, 1);
   renderBulkPreviewTable();
 }
@@ -3246,9 +3912,75 @@ function pickBulkRowImage(rowIndex) {
   openGalleryModal(true, 'bulk-row');
 }
 
+async function uploadPendingBulkImages(validRows, targetFolder, onProgress) {
+  const pendingRefs = [];
+  validRows.forEach((row) => {
+    const imgs = ensureBulkRowImages(row);
+    imgs.forEach((img) => {
+      if (img && img.file && !img.url) {
+        pendingRefs.push({ row, img });
+      }
+    });
+  });
+
+  if (pendingRefs.length === 0) return 0;
+
+  const CHUNK_SIZE = 8;
+  let uploadedCount = 0;
+
+  for (let i = 0; i < pendingRefs.length; i += CHUNK_SIZE) {
+    const chunk = pendingRefs.slice(i, i + CHUNK_SIZE);
+    if (typeof onProgress === 'function') {
+      onProgress(uploadedCount, pendingRefs.length);
+    }
+
+    const formData = new FormData();
+    formData.append('folder', targetFolder);
+    chunk.forEach(({ img }) => {
+      formData.append('imagenes', img.file);
+    });
+
+    const res = await fetch('/api/admin/upload-image', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${adminState.token}`
+      },
+      body: formData
+    });
+
+    const result = await res.json();
+    if (!res.ok || !result.success || !Array.isArray(result.urls) || result.urls.length !== chunk.length) {
+      throw new Error(result.error || 'Error al subir una o más imágenes a Storage.');
+    }
+
+    chunk.forEach(({ row, img }, idx) => {
+      const publicUrl = result.urls[idx];
+      if (img.previewUrl && img.previewUrl.startsWith('blob:')) {
+        try {
+          URL.revokeObjectURL(img.previewUrl);
+        } catch (_) {}
+      }
+      img.url = publicUrl;
+      img.previewUrl = publicUrl;
+      img.file = null;
+      const imgs = ensureBulkRowImages(row);
+      row.imagen_url = imgs[0] ? imgs[0].url || '' : '';
+    });
+
+    uploadedCount += chunk.length;
+    if (typeof onProgress === 'function') {
+      onProgress(uploadedCount, pendingRefs.length);
+    }
+  }
+
+  return uploadedCount;
+}
+
 async function submitBulkProducts() {
   const clientSelect = document.getElementById('bulk-client-id');
+  const folderSelect = document.getElementById('bulk-storage-folder');
   const submitBtn = document.getElementById('submit-bulk-btn');
+  const progressEl = document.getElementById('bulk-upload-progress');
   const cliente_id = clientSelect ? clientSelect.value : '';
 
   if (!cliente_id || cliente_id === 'all') {
@@ -3256,18 +3988,89 @@ async function submitBulkProducts() {
     return;
   }
 
-  const validRows = (adminState.bulk.rows || []).filter((r) => r && String(r.nombre || '').trim() !== '');
-  if (validRows.length === 0) {
-    showToast('Agrega al menos un producto con nombre válido para importar.', 'error');
+  const allRows = adminState.bulk.rows || [];
+  const unnamedWithData = [];
+  allRows.forEach((r, idx) => {
+    const hasName = String(r.nombre || '').trim() !== '';
+    if (!hasName && !isBulkRowCompletelyEmpty(r)) {
+      unnamedWithData.push(idx + 1);
+    }
+  });
+
+  if (unnamedWithData.length > 0) {
+    showToast(
+      `Falta el nombre en el/los producto(s) #${unnamedWithData.join(', #')}. Complétalos o quítalos antes de guardar.`,
+      'error'
+    );
     return;
   }
 
+  const validRows = allRows.filter((r) => r && String(r.nombre || '').trim() !== '');
+  if (validRows.length === 0) {
+    showToast('Agrega al menos un producto con nombre válido para guardar.', 'error');
+    return;
+  }
+
+  const clientObj = adminState.clients.find((c) => String(c.id) === String(cliente_id));
+  const selectedFolder = folderSelect ? String(folderSelect.value || '').trim() : '';
+  const targetFolder =
+    selectedFolder ||
+    findMatchingStorageFolderForClient(clientObj) ||
+    (clientObj && clientObj.slug ? clientObj.slug : 'subidas');
+
   if (submitBtn) {
     submitBtn.disabled = true;
-    submitBtn.textContent = '⏳ Importando productos...';
+    submitBtn.textContent = '⏳ Preparando carga...';
+  }
+  if (progressEl) {
+    progressEl.textContent = '';
   }
 
   try {
+    // Paso 1: Subir todas las fotos locales pendientes (1, 2 o más por producto) en lotes seguros
+    await uploadPendingBulkImages(validRows, targetFolder, (done, total) => {
+      const msg = `⏳ Subiendo fotos (${done}/${total})...`;
+      if (submitBtn) submitBtn.textContent = msg;
+      if (progressEl) progressEl.textContent = `Subiendo imágenes a Storage/${targetFolder}: ${done} de ${total}`;
+    });
+
+    // Paso 2: Construir el payload final con TODAS las imágenes de cada producto en orden
+    const payloadProducts = validRows.map((r) => {
+      const urls = ensureBulkRowImages(r)
+        .map((img) => String(img.url || '').trim())
+        .filter(Boolean);
+      return {
+        codigo: String(r.codigo || '').trim(),
+        nombre: String(r.nombre || '').trim(),
+        categoria: String(r.categoria || 'General').trim() || 'General',
+        precio: r.precio !== undefined && r.precio !== null && r.precio !== '' ? Number(r.precio) : 0,
+        precio_mayor:
+          r.precio_mayor !== undefined && r.precio_mayor !== null && r.precio_mayor !== '' && Number(r.precio_mayor) > 0
+            ? Number(r.precio_mayor)
+            : null,
+        modalidad_mayor: r.modalidad_mayor === 'unidades' ? 'unidades' : 'docena',
+        minimo_mayor:
+          r.minimo_mayor !== undefined && r.minimo_mayor !== null && r.minimo_mayor !== '' && Number(r.minimo_mayor) >= 1
+            ? Math.floor(Number(r.minimo_mayor))
+            : null,
+        inventario:
+          r.inventario !== undefined && r.inventario !== null && r.inventario !== ''
+            ? Math.max(0, parseInt(r.inventario, 10) || 0)
+            : 10,
+        mostrar_stock: Boolean(r.mostrar_stock),
+        descripcion: String(r.descripcion || '').trim(),
+        imagen_url: urls[0] || '',
+        imagenes: urls
+      };
+    });
+
+    if (submitBtn) {
+      submitBtn.textContent = `⏳ Guardando ${payloadProducts.length} producto(s)...`;
+    }
+    if (progressEl) {
+      progressEl.textContent = `Registrando ${payloadProducts.length} producto(s) en el catálogo...`;
+    }
+
     const res = await fetch('/api/products/bulk', {
       method: 'POST',
       headers: {
@@ -3276,13 +4079,13 @@ async function submitBulkProducts() {
       },
       body: JSON.stringify({
         cliente_id: Number(cliente_id),
-        products: validRows
+        products: payloadProducts
       })
     });
 
     const result = await res.json();
     if (res.ok && result.success) {
-      showToast(result.message || `¡${result.count} productos importados con éxito!`);
+      showToast(result.message || `¡${result.count} productos guardados con éxito!`);
       closeBulkUploadModal();
 
       // Enfocar el panel en la tienda donde se acaban de subir los productos
@@ -3294,11 +4097,12 @@ async function submitBulkProducts() {
       await Promise.all([loadProducts(), loadStats(), loadCategories()]);
       switchTab('products');
     } else {
-      showToast(result.error || 'No se pudo completar la carga masiva.', 'error');
+      showToast(result.error || 'No se pudo completar el guardado de productos.', 'error');
     }
   } catch (err) {
-    showToast('Error de conexión durante la carga masiva.', 'error');
+    showToast(err.message || 'Error de conexión durante la subida de productos.', 'error');
   } finally {
+    if (progressEl) progressEl.textContent = '';
     if (submitBtn) {
       submitBtn.disabled = false;
       updateBulkTargetStoreBadge();
